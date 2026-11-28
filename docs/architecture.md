@@ -1,7 +1,7 @@
 # 架構決策文件 — 智慧 IT 服務工單系統
 
 > 狀態：v1 定稿（里程碑一：架構與骨架）
-> 最後更新：2026-11-14
+> 最後更新：2026-11-29
 > 定位：作為可交付的作品集專案，架構與邏輯需經得起別人檢視與提問
 
 ## 1. 系統情境
@@ -17,6 +17,7 @@
 | ai-assist-service | 工單自動分類（Structured Output）、RAG 解法建議、Function Calling、Jev 分派決策 | 無獨立資料表，呼叫 ticket-service / kb-service API |
 | dashboard-service | CQRS 查詢端：SLA 達成率、工程師負載 | 自己的讀取模型（由事件同步） |
 | notification-service | 異步通知 | 無獨立資料表（或通知歷程表） |
+| Keycloak（身分提供者） | 使用者登入、發放 Access Token、角色管理、第三方登入（GitHub 或 Google） | 使用者帳號與 realm 設定由 Keycloak 管理，不與業務服務共用資料表；儲存位置見第 7 節 |
 
 **拆分理由：** 每個服務對應一個獨立的業務能力與資料邊界，服務間不共用 schema、不直接讀對方資料庫。ai-assist-service 獨立於 ticket-service，因為外部 AI 呼叫（延遲、失敗、重試）是不同的關注點，不該耦合進工單的交易邏輯——工單的狀態轉移必須能在 AI 服務整個掛掉的情況下依然正常運作。
 
@@ -67,6 +68,14 @@
 | CQRS 讀寫分離 | dashboard-service | SLA 統計查詢不應直接 join 工單表；寫入端（開單、轉派）與查詢端（統計）效能需求不同，查詢端可接受最終一致 |
 | RabbitMQ 異步 | notification-service、dashboard-service 的事件同步 | 通知與統計更新不應阻塞工單狀態轉移的主交易 |
 | 部署 | Docker Compose | multi-stage Dockerfile，`docker compose up` 一鍵啟動完整環境 |
+
+## 4.1 身分驗證與授權（Keycloak）
+
+- **定位**：Keycloak 作為 OIDC 身分提供者（Identity Provider），負責使用者登入、發放 Access Token、管理角色。
+- **驗證方式**：各業務服務（ticket-service、kb-service 等）以 OAuth2 Resource Server 方式驗證 Keycloak 發出的 JWT，不自行儲存使用者密碼，也不自行發 Token。
+- **第三方登入**：經 Keycloak 的 Identity Provider 串接 GitHub 或 Google（二擇一，待確認）。應用程式不直接實作第三方 OAuth 流程。
+- **角色與權限**：至少兩種角色用於權限區隔，角色清單與各角色可執行的操作待定（見第 7 節）。
+- **服務間原則**：授權判斷以 Token 內的角色為準，業務服務不直接查詢 Keycloak 的資料庫。
 
 ## 5. AI 整合設計
 
@@ -147,6 +156,9 @@
 - [ ] 工作日曆計算（跳過週末）的實作方式尚未決定（手刻邏輯 or 套件）
 - [ ] 重開工單是否重算 SLA 的規則尚未定案（見 6.1）
 - [ ] 停表分鐘（`paused_minutes`）以日曆分鐘或工作時間分鐘換算尚未決定；解決時限採工作時間（見 3.3），兩者基準需一致
+- [x] Keycloak 的儲存位置：已定案（2026-11-29）為與 MySQL 共用實例，另建 `keycloak_db` 與專屬資料庫帳號 `keycloak`；業務服務帳號 `app` 不授權此庫，`keycloak_db` 的資料表由 Keycloak 自行建立與管理
+- [ ] 第三方登入二擇一（GitHub 或 Google）尚未決定；需使用者自行建立 OAuth App 取得 Client ID 與 Secret（【人工】）
+- [ ] 角色清單與各角色權限對照尚未定義（至少兩種角色）
 
 ## 8. ER 關聯圖
 
@@ -247,3 +259,5 @@ articles
 | 2026-11-11 | v1 定稿：新增 ER 關聯圖（ticket_db 三表、kb_db 一表）、API 端點草案、Monorepo 骨架建置完成 |
 | 2026-11-11 | ER 補充：`tickets` 新增 `responded_at`、`resolved_at`；`paused_minutes` 改為 NOT NULL 並寫明來源（由 `pause_histories` 在離開 Pending 時累加）；新增「SLA 欄位說明」；列出停表分鐘計算基準為未決事項 |
 | 2026-11-14 | 文件開頭狀態由「草案」更新為「v1 定稿」，與 2026-11-11 的定稿紀錄一致；內容無變更 |
+| 2026-11-29 | 新增 Keycloak 作為身分提供者（服務表新增一列、新增 4.1 身分驗證與授權）；待確認事項新增儲存位置、第三方登入二擇一、角色清單三項 |
+| 2026-11-29 | 第 7 節定案 Keycloak 儲存位置：與 MySQL 共用實例，另建 `keycloak_db` 與專屬帳號 `keycloak`（`app` 不授權此庫） |
