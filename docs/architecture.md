@@ -17,7 +17,7 @@
 | ai-assist-service | 工單自動分類（Structured Output）、RAG 解法建議、Function Calling、Jev 分派決策 | 無獨立資料表，呼叫 ticket-service / kb-service API |
 | dashboard-service | CQRS 查詢端：SLA 達成率、工程師負載 | 自己的讀取模型（由事件同步） |
 | notification-service | 異步通知 | 無獨立資料表（或通知歷程表） |
-| Keycloak（身分提供者） | 使用者登入、發放 Access Token、角色管理、第三方登入（GitHub 或 Google） | 使用者帳號與 realm 設定由 Keycloak 管理，不與業務服務共用資料表；儲存位置見第 7 節 |
+| Keycloak（身分提供者） | 使用者登入、發放 Access Token、角色管理、第三方登入（GitHub、Google） | 使用者帳號與 realm 設定由 Keycloak 管理，不與業務服務共用資料表；儲存位置見第 7 節 |
 
 **拆分理由：** 每個服務對應一個獨立的業務能力與資料邊界，服務間不共用 schema、不直接讀對方資料庫。ai-assist-service 獨立於 ticket-service，因為外部 AI 呼叫（延遲、失敗、重試）是不同的關注點，不該耦合進工單的交易邏輯——工單的狀態轉移必須能在 AI 服務整個掛掉的情況下依然正常運作。
 
@@ -73,9 +73,17 @@
 
 - **定位**：Keycloak 作為 OIDC 身分提供者（Identity Provider），負責使用者登入、發放 Access Token、管理角色。
 - **驗證方式**：各業務服務（ticket-service、kb-service 等）以 OAuth2 Resource Server 方式驗證 Keycloak 發出的 JWT，不自行儲存使用者密碼，也不自行發 Token。
-- **第三方登入**：經 Keycloak 的 Identity Provider 串接 GitHub 或 Google（二擇一，待確認）。應用程式不直接實作第三方 OAuth 流程。
+- **第三方登入**：經 Keycloak 的 Identity Provider 串接 GitHub 與 Google（兩者皆支援）。應用程式不直接實作第三方 OAuth 流程。
 - **角色與權限**：至少兩種角色用於權限區隔，角色清單與各角色可執行的操作待定（見第 7 節）。
 - **服務間原則**：授權判斷以 Token 內的角色為準，業務服務不直接查詢 Keycloak 的資料庫。
+
+## 4.2 Request ID 與日誌安全
+
+- **Header**：`X-Request-Id`。請求帶入合法值就沿用，沒帶或不合法就由服務產生。合法值為 1–64 個字元，只允許英數字、`-`、`_`，避免任意內容污染 log。
+- **回應**：每個回應（含錯誤回應）的 header 都帶同一個 `X-Request-Id`。
+- **日誌**：維持文字格式，處理該請求期間的每一行 log 都印出 request id。
+- **範圍**：先做 ticket-service、kb-service。之後加入服務間呼叫或 RabbitMQ 訊息時，須傳遞同一個 request id。
+- **敏感資料不進 log**：密碼、Access Token／JWT、`Authorization` header、API Key 不得寫入任何 log；需要記錄請求內容時，敏感欄位必須遮罩。
 
 ## 5. AI 整合設計
 
@@ -157,7 +165,8 @@
 - [ ] 重開工單是否重算 SLA 的規則尚未定案（見 6.1）
 - [ ] 停表分鐘（`paused_minutes`）以日曆分鐘或工作時間分鐘換算尚未決定；解決時限採工作時間（見 3.3），兩者基準需一致
 - [x] Keycloak 的儲存位置：已定案（2026-11-29）為與 MySQL 共用實例，另建 `keycloak_db` 與專屬資料庫帳號 `keycloak`；業務服務帳號 `app` 不授權此庫，`keycloak_db` 的資料表由 Keycloak 自行建立與管理
-- [ ] 第三方登入二擇一（GitHub 或 Google）尚未決定；需使用者自行建立 OAuth App 取得 Client ID 與 Secret（【人工】）
+- [x] 第三方登入：已定案（2026-11-29）GitHub 與 Google 兩者皆做
+- [ ] 需使用者自行建立 GitHub OAuth App 與 Google OAuth 用戶端，取得各自的 Client ID 與 Secret（【人工】）
 - [ ] 角色清單與各角色權限對照尚未定義（至少兩種角色）
 
 ## 8. ER 關聯圖
@@ -261,3 +270,4 @@ articles
 | 2026-11-14 | 文件開頭狀態由「草案」更新為「v1 定稿」，與 2026-11-11 的定稿紀錄一致；內容無變更 |
 | 2026-11-29 | 新增 Keycloak 作為身分提供者（服務表新增一列、新增 4.1 身分驗證與授權）；待確認事項新增儲存位置、第三方登入二擇一、角色清單三項 |
 | 2026-11-29 | 第 7 節定案 Keycloak 儲存位置：與 MySQL 共用實例，另建 `keycloak_db` 與專屬帳號 `keycloak`（`app` 不授權此庫） |
+| 2026-11-29 | 第三方登入定案為 GitHub 與 Google 兩者皆做；新增 4.2 Request ID 與日誌安全 |

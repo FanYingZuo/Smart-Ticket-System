@@ -33,6 +33,7 @@
 ## 主流程階段（11/16–12/10）待辦
 
 ### 第 1 週（11/16–11/22）：工單主流程（目前階段）
+- [ ] Request ID：ticket-service、kb-service 支援 `X-Request-Id`，回應與 log 帶同一個 id（見 architecture.md 4.2）
 - [ ] 五狀態機（Open → Assigned → Pending → Resolved → Closed）
 - [ ] 非法轉移擋下，回傳明確錯誤碼
 - [ ] 兩個計時器（回應 / 解決）分開計算
@@ -42,7 +43,9 @@
 ### 第 2 週（11/23–11/29）：安全與異步
 - [ ] Keycloak 整合：登入發 Token、API 驗證
 - [ ] 至少兩種角色權限區隔
-- [ ] 第三方登入（GitHub 或 Google）
+- [ ] 【人工】建立 GitHub OAuth App，取得 Client ID 與 Secret
+- [ ] 【人工】在 Google Cloud Console 設定同意畫面並建立 OAuth 用戶端，取得 Client ID 與 Secret
+- [ ] 第三方登入（GitHub、Google）
 - [ ] RabbitMQ 異步通知流程，含消費失敗處理策略（死信佇列）
 - [ ] 系統自動分派邏輯（規則式備援先行）
 
