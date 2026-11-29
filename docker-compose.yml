@@ -4,6 +4,8 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?請在 .env 設定 MYSQL_ROOT_PASSWORD，不可為空}"
       DB_APP_PASSWORD: "${DB_APP_PASSWORD:?請在 .env 設定 DB_APP_PASSWORD，不可為空}"
+      # init-db 腳本用來建立 Keycloak 專屬帳號 keycloak（只授權 keycloak_db）
+      KEYCLOAK_DB_PASSWORD: "${KEYCLOAK_DB_PASSWORD:?請在 .env 設定 KEYCLOAK_DB_PASSWORD，不可為空}"
     ports:
       - "3306:3306"
     volumes:
@@ -58,5 +60,76 @@ services:
       retries: 5
       start_period: 40s
 
+  rabbitmq:
+    image: rabbitmq:4.4.1-management
+    # node 名稱是 rabbit@<hostname>，資料目錄也依 node 名稱區分；
+    # 固定 hostname，重建容器後才會沿用 Volume 裡同一份資料。
+    hostname: rabbitmq
+    environment:
+      # 預設使用者只在 Volume 為空、第一次初始化時建立；之後改 .env 不會改到既有密碼。
+      RABBITMQ_DEFAULT_USER: app
+      RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:?請在 .env 設定 RABBITMQ_PASSWORD，不可為空}"
+    ports:
+      - "5672:5672"     # AMQP
+      - "15672:15672"   # 管理介面
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      # 確認 node 已啟動，且各 listener（AMQP、管理介面）都能接受連線。
+      # 先等 node 自己建立 .erlang.cookie 再呼叫 CLI：healthcheck 以 root 執行，若 CLI 搶先建立 cookie，
+      # 檔案會變成 root 擁有，rabbitmq 使用者讀不到而啟動失敗（start_period 期間約 5 秒就會跑第一次檢查）。
+      test: ["CMD-SHELL", "test -s /var/lib/rabbitmq/.erlang.cookie && rabbitmq-diagnostics -q check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  chroma:
+    image: chromadb/chroma:1.5.9
+    ports:
+      - "8000:8000"
+    volumes:
+      # 1.x 映像檔的 persist_path 為 /data（見映像檔內 /config.yaml）
+      - chroma-data:/data
+    healthcheck:
+      # 映像檔沒有 curl，/bin/sh 是 dash；改用 bash 的 /dev/tcp 打 v2 heartbeat（v1 API 已停用）。
+      test: ["CMD", "bash", "-c", "{ printf 'GET /api/v2/heartbeat HTTP/1.0\\r\\n\\r\\n' >&0; grep -q 'HTTP/1.[01] 200'; } 0<>/dev/tcp/127.0.0.1/8000"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    # 開發模式；realm、client、角色與第三方登入留待 Keycloak 整合任務設定。
+    command: start-dev
+    environment:
+      KC_DB: mysql
+      # 明確指定 UTF-8 連線編碼；useSSL/allowPublicKeyRetrieval 與業務服務一致（MySQL 8 預設 caching_sha2_password，不走 SSL 時需要）。
+      KC_DB_URL: jdbc:mysql://mysql:3306/keycloak_db?characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: "${KEYCLOAK_DB_PASSWORD:?請在 .env 設定 KEYCLOAK_DB_PASSWORD，不可為空}"
+      # 初始管理員只在第一次建立 master realm 時建立；之後改 .env 不會改到既有密碼。
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: "${KEYCLOAK_ADMIN_PASSWORD:?請在 .env 設定 KEYCLOAK_ADMIN_PASSWORD，不可為空}"
+      # health 端點開在 management 埠 9000，只供容器內 healthcheck 使用，不對主機開放。
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      # 映像檔沒有 curl；依 Keycloak 官方文件，用 bash 的 /dev/tcp 打 /health/ready。
+      test: ["CMD", "bash", "-c", "{ printf 'HEAD /health/ready HTTP/1.0\\r\\n\\r\\n' >&0; grep -q 'HTTP/1.0 200'; } 0<>/dev/tcp/127.0.0.1/9000"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      # 第一次啟動要在 MySQL 建立全部資料表（實測 101 張表、237 個 changeset，約 5 分鐘才 ready），
+      # start_period 內的失敗不計入 retries、成功就立刻轉 healthy，所以給足時間，避免首次啟動被誤判為 unhealthy。
+      start_period: 600s
+
 volumes:
   mysql-data:
+  rabbitmq-data:
+  chroma-data:

@@ -4,6 +4,76 @@
 
 ---
 
+## 2026-11-29（日）討論記錄 #7
+
+**本次完成（以 `/dispatch` 流程：implementer → tester → reviewer）：「準備」階段「Docker Compose 骨架：MySQL、RabbitMQ、Chroma、Keycloak 能一鍵啟動」**
+- 規格：使用者把 Keycloak 儲存位置定案為「共用 MySQL 實例，另建 `keycloak_db` 與專屬帳號 `keycloak`，`app` 不授權」。經使用者授權，總管更新 `architecture.md` 第 7 節與修訂紀錄，連同使用者新增的 Keycloak 段落（服務表一列、4.1 節）獨立 commit（`dd02b61`）
+- `docker-compose.yml`：
+  - 新增 `rabbitmq`：`rabbitmq:4.4.1-management`，固定 `hostname`，`rabbitmq-data` Volume，埠 5672／15672
+  - 新增 `chroma`：`chromadb/chroma:1.5.9`，`chroma-data` 掛在 `/data`，埠 8000
+  - 新增 `keycloak`：`quay.io/keycloak/keycloak:26.8.2`，`start-dev` 搭配 `KC_DB=mysql`，埠 8080，`depends_on` mysql healthy
+  - 三個新容器都釘版號，也都有 healthcheck：
+    - 三個映像檔都沒有 curl，Chroma、Keycloak 改用 bash `/dev/tcp`
+    - RabbitMQ 要等 node 自己建好 `.erlang.cookie` 才呼叫 CLI。healthcheck 以 root 執行，若搶先建立 cookie 會讓 node 崩潰，已實測重現
+  - keycloak 的 `start_period` 設為 600s：首次連真實 MySQL 實測 297 秒才 ready，原本的 180s 會在約 280 秒時被誤判為 unhealthy
+- `init-db/01-create-databases.sh`：
+  - 建立 `keycloak_db`，字元集 utf8mb4／utf8mb4_unicode_ci，依據 Keycloak 官方文件 https://www.keycloak.org/server/db
+  - 建立 `keycloak@'%'`，只授權 keycloak_db
+  - 新增 `KEYCLOAK_DB_PASSWORD` 非空檢查
+- 新增必填環境變數 `RABBITMQ_PASSWORD`、`KEYCLOAK_ADMIN_PASSWORD`、`KEYCLOAK_DB_PASSWORD`，使用者已自行加入 `.env`。帳號名稱比照 `app` 寫在設定裡：RabbitMQ `app`、Keycloak 管理員 `admin`、DB `keycloak`
+- `.env.example`：依使用者要求整份重寫，列出 5 個必填變數，範例值統一為 `user001`。`settings.json` 的 `Read(./.env.*)` 也涵蓋 `.env.example`，AI 讀不到原檔，所以改成整份重寫
+- `README.md`：
+  - 更新架構表與必填變數表，列出管理介面網址與帳號，補上 Keycloak 首次啟動時間
+  - 補上既有 `mysql-data` Volume 需手動補跑 init 腳本的步驟。Git Bash 要加 `MSYS_NO_PATHCONV=1`，否則容器內路徑會被改寫
+
+**驗證：**
+- `mvn -q test` 通過：4 個測試，0 失敗；修正後又重跑一輪，結果相同
+- 真實環境（沿用既有的 `mysql-data` Volume）：
+  - 補跑 init 腳本後執行 `docker compose up -d`，六個容器皆 healthy
+  - `curl http://localhost:8081/actuator/health`、`http://localhost:8082/actuator/health` 皆回 `{"status":"UP"}`
+  - Keycloak `/realms/master`、Chroma `/api/v2/heartbeat`、RabbitMQ 管理介面皆回 200
+- 權限：
+  - `app` 只有 ticket_db、kb_db 的權限，查 keycloak_db 會被拒（ERROR 1142）
+  - `keycloak` 只有 keycloak_db 的權限
+  - Keycloak 建立 101 張表；既有 seed 筆數不變
+- 帳密：RabbitMQ 的 `app`、Keycloak 的 `admin` 都實際登入成功。密碼只在容器內展開，沒有輸出
+- 持久化：
+  - 建立三個標記：RabbitMQ vhost、Chroma collection、Keycloak realm
+  - 經過 `docker compose restart` 與 `up -d --force-recreate rabbitmq chroma keycloak`，三個標記都還在，RabbitMQ 的 node 名稱也沒變
+  - 測完已刪除標記
+- 啟動時間（映像檔已在本機，不是全新 clone）：業務服務 84 秒；Keycloak 首次 297 秒，當時有其他專案的容器佔用大量 CPU
+
+**reviewer：** 兩輪皆通過。第一輪對字元集註解標 UNSURE，理由是它記得的文件版本寫 utf8mb4 不支援。總管查證官方頁面：目前版本對 MySQL/MariaDB 建議 utf8mb4，並列 MySQL 8.4、8.0 為支援版本。註解內容正確，已補上出處。
+
+**保留的問題與理由：**
+- reviewer 對 README 的兩項非阻擋建議暫不修改：
+  - 建議內容：啟動時間那句可能被讀成「總共 5–10 分鐘」；建議補上 `docker compose ps -a`、`docker compose logs keycloak` 的除錯說明
+  - 保留理由：兩段時間以分號分開，總時間仍在 checklist 的 30 分鐘內。精確時間待「Docker Compose 一鍵啟動驗收」以全新 clone 實測，README 在最終交付的 README 任務一併定稿
+- 未實測的項目：
+  - README 寫的「3 分鐘」下限
+  - 用 PowerShell 執行補建指令。Git Bash 加 `MSYS_NO_PATHCONV=1` 的做法，implementer 實測時已實際使用
+
+**未決事項：**
+- `docker compose restart` 的啟動順序問題：
+  - 現象：`restart` 不會等 mysql healthy，ticket-service、kb-service、keycloak 可能比 mysql 先啟動
+  - 這次會自行恢復只是時序剛好；compose 沒有 restart 政策，輸掉競態的容器會停在 Exited
+  - 候選做法：加 `restart: on-failure`，或在 README 建議先 `docker compose stop` 再 `docker compose up -d`，待使用者決定
+  - 骨架階段就有這個問題，不是這次造成的
+- 安全問題，併入 #6 的「3306 對主機所有網卡開放，暫不處理」：
+  - 5672、15672、8000、8080 同樣綁在主機所有網卡
+  - Chroma 本身沒有驗證
+  - `.env.example` 的範例值全是同一組公開的 `user001`，複製後沒改就啟動，所有帳號都會用這組公開密碼
+- Keycloak 26 的初始管理員是「暫時管理員」。正式管理員、realm、client、角色、第三方登入都屬於第 2 週的 Keycloak 整合任務
+- Chroma 1.5.9 只支援 v2 API，與 Spring AI 的相容性待 AI 整合任務驗證
+- reviewer 提醒：`mysql:8.0` 已於 2026-04 停止支援，但 Keycloak 26.8 官方仍列為支援版本；是否升級到 8.4 待決定
+- 「準備」階段可自動化的項目已全部完成，只剩兩項【人工】；`progress.md` 的「目前階段」標示要不要往後移，待使用者決定
+- 執行過程的副作用：
+  - implementer 預演時用 `docker desktop start` 啟動 Docker Desktop，kd80 專案的容器因自動重啟設定一併啟動，沒有動它們
+  - keycloak 容器內 `/tmp/kcadm.config` 留有 kcadm 的 token 快取，不含密碼，重建容器後就會消失
+- 仍未定（同 #5、#6）：第三方登入二擇一、角色清單、停表分鐘計算基準、重開工單的 SLA 規則
+
+---
+
 ## 2026-11-14（六）討論記錄 #6
 
 **本次完成：里程碑一繳交前檢查，補強「全新 clone 後首次啟動」**
