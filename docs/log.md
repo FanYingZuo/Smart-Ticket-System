@@ -4,6 +4,35 @@
 
 ---
 
+## 2026-11-29（日）討論記錄 #8
+
+**本次完成（以 `/dispatch` 流程：implementer → tester → reviewer）：主流程第 1 週「Request ID：ticket-service、kb-service 支援 `X-Request-Id`」**
+- 兩個服務各新增 `web/RequestIdValve`、`web/RequestIdConfig`，未新增依賴或 Maven module
+  - 用 engine 層的 Tomcat Valve，不用 servlet filter：`Servlet.service()` 的例外 log 與 `/error` dispatch 都在它的範圍內
+  - 完全符合 `[A-Za-z0-9_-]{1,64}` 才沿用，否則產生 UUID；不合法的原始值不寫進 log
+  - id 寫入回應 header 與 MDC，請求結束後清除；async dispatch 沿用同一個 id
+- log 格式 `%5p [%X{requestId:-}]` 放在 `src/main/resources/config/application.yml`：測試的 `application.yml` 不會蓋掉它，測試驗到的就是正式設定
+- 審查（無高嚴重度）後的修正：補 `Callable` 的 async 測試（反向驗證在 ticket-service 做過，移除對應邏輯測試會失敗）；log 斷言限定在處理請求的執行緒，避免背景執行緒造成偶發失敗；400 案例加驗 log
+
+**驗證：**
+- JDK 21 執行 `mvn -q clean test` 通過：36 個測試（ticket-service 19、kb-service 17），0 失敗。pom 未設定覆蓋率工具
+- `docker compose up -d --build` 重建兩個服務：六個容器皆 healthy，8081、8082 健康檢查回 `{"status":"UP"}`
+- 兩個服務實測：合法值沿用、不合法值被替換、404 帶 header；超大 header、非法 URI 字元、encoded slash 的 400 回應也帶 `X-Request-Id`
+- ticket-service 容器 log：啟動時顯示 `[]`，請求期間顯示 `[check-8081]`
+
+**審查發現但保留不修：**
+- Tomcat 解析 header 失敗時（實測超大 header），回應有帶 `X-Request-Id`，但 `Http11Processor` 的 `Error parsing HTTP request header` 在進 Valve 前就寫出，該筆 log 顯示 `[]`。這屬於框架限制
+- stack trace 是同一筆 log 事件，只有首行帶 id。目前把 4.2 的「每一行 log」解讀為「每一筆 log 事件」（維持文字格式），待使用者確認
+- 自行開的執行緒不繼承 MDC，包含 `Callable`、`StreamingResponseBody`、`@Async`。目前正式程式沒有這些用法，日後引入時須一併傳遞 MDC
+- async 只測了 `Callable`，`DeferredResult`、async timeout 與 async 錯誤路徑未測
+- 之後若有程式呼叫 `response.reset()`，header 會被清掉；轉送下游回應時若 `addHeader` 同名 header，會出現重複值
+- 服務間呼叫與 RabbitMQ 的 id 傳遞尚不適用（功能還不存在）
+
+**未決事項：**
+- **本機 JDK：** `JAVA_HOME` 未設定，Maven 用 JDK 25，`mvn -q clean test` 會在 ticket-service testCompile 失敗（找不到 entity 的 getter／setter，推測是 Lombok 的 annotation processor 沒有執行，根因未查）。本次驗證是在指令內暫時指定 JDK 21。需決定固定用 JDK 21／17，或另開任務修改 pom
+
+---
+
 ## 2026-11-29（日）討論記錄 #7
 
 **本次完成（以 `/dispatch` 流程：implementer → tester → reviewer）：「準備」階段「Docker Compose 骨架：MySQL、RabbitMQ、Chroma、Keycloak 能一鍵啟動」**
