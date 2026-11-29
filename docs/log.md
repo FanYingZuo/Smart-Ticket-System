@@ -4,6 +4,40 @@
 
 ---
 
+## 2026-11-29（日）討論記錄 #9
+
+**本次完成（以 `/dispatch` 流程：implementer → tester → reviewer）：主流程第 1 週「五狀態機」與「非法轉移擋下，回傳明確錯誤碼」**
+- 兩項合併成一次任務，是使用者同意的「一次一個任務」例外
+- 派工前定案並寫入 `architecture.md`（使用者授權，獨立 commit `9cca747`）：
+  - 重開不重算 SLA，清空 `resolved_at` 與 `resolution_breached`，再次 Resolved 時重新判定
+  - 重開期限從最近一次轉為 Resolved 起算 168 小時，剛好 168 小時仍允許
+  - 新增 9.3 錯誤回應；Keycloak 整合前 `changed_by` 固定寫 `UNAUTHENTICATED`，「誰能轉出」的檢查延到整合時
+- ticket-service 新增轉移規則、`TicketTransitionService`、`PUT /api/tickets/{id}/transition`、DTO 與錯誤處理，狀態變更與歷程寫入在同一交易。未新增依賴或資料表
+- 審查結論通過，無必須修正的違規。依建議補上成功回應的 `X-Request-Id` 與 `updatedAt` 斷言
+
+**驗證：**
+- JDK 21 執行 `mvn -q clean test` 通過：101 個測試（ticket-service 84、kb-service 17），0 失敗，含 5×5 全部狀態組合與 168 小時邊界。pom 未設定覆蓋率工具
+- `docker compose up -d --build` 後，8081、8082 健康檢查回 `{"status":"UP"}`
+- 真實 MySQL 只實測被拒絕的請求：非法轉移 409、逾期重開 409、找不到工單 404、缺 `toStatus` 400。成功轉移只在 H2 測過
+
+**留給後續任務：**
+- **兩個計時器：** 目前轉移不寫入 `responded_at`、`resolved_at`、breached；重開時清空 `resolved_at` 與 `resolution_breached` 也尚未實作
+- **Pending 停表：** 目前不寫 `pause_histories`、不累加 `paused_minutes`。例如工單 2 離開 Pending 後，停表紀錄的 `exited_at` 仍為 NULL
+- 上述兩項實作時，須處理這段期間經 API 轉移產生的不完整資料
+- **樂觀鎖：** 併發轉移目前沒有專屬錯誤處理。審查推斷（未實測）MySQL 上可能先發生死結，而非樂觀鎖例外：歷程的 INSERT 先執行，工單的 UPDATE 到 commit 才執行。該任務應在 MySQL 上驗證，考慮先 flush 工單 UPDATE 再寫歷程
+
+**審查發現但保留不修：**
+- 415、405、500 維持 Spring 預設格式：9.3 未定義這些情況，不自行新增錯誤碼
+- Resolved 工單若沒有任何轉為 Resolved 的歷程（資料錯誤），重開會丟 `IllegalStateException`、交易回滾、回 500。規格未定義，待使用者確認
+- 欄位錯誤放在 `fieldErrors: {欄位名: 訊息}`，成功回應的 DTO 欄位不含 SLA 欄位與 `suggestedTeam`。兩者是實作時自訂的格式，尚未寫入 `architecture.md`
+
+**未決事項：**
+- **7 天自動關閉：** 需要排程，本次未做，`progress.md` 目前沒有對應的待辦項目。完成前，逾期的工單停在 Resolved，不能重開，仍可手動關閉
+- 停表分鐘以日曆分鐘或工作時間分鐘換算、工作日曆的實作方式仍未定案（`architecture.md` 第 7 節），開始做計時器與停表前需決定
+- 本機 JDK 版本問題未解（見 #8），本次仍在指令內暫時指定 JDK 21
+
+---
+
 ## 2026-11-29（日）討論記錄 #8
 
 **本次完成（以 `/dispatch` 流程：implementer → tester → reviewer）：主流程第 1 週「Request ID：ticket-service、kb-service 支援 `X-Request-Id`」**

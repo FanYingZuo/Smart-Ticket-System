@@ -34,8 +34,8 @@
 
 ### 第 1 週（11/16–11/22）：工單主流程（目前階段）
 - [x] Request ID：ticket-service、kb-service 支援 `X-Request-Id`，回應與 log 帶同一個 id（見 architecture.md 4.2）
-- [ ] 五狀態機（Open → Assigned → Pending → Resolved → Closed）
-- [ ] 非法轉移擋下，回傳明確錯誤碼
+- [x] 五狀態機（Open → Assigned → Pending → Resolved → Closed）
+- [x] 非法轉移擋下，回傳明確錯誤碼
 - [ ] 兩個計時器（回應 / 解決）分開計算
 - [ ] Pending 停表與進出歷程
 - [ ] 狀態轉移加樂觀鎖（`@Version`）
