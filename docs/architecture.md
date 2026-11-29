@@ -41,7 +41,11 @@
 | Resolved | 停止計時，達成與否定案 | 負責工程師 | Closed、Assigned（7 天內重開） |
 | Closed | 不再變更 | 使用者或系統自動（7 天） | 無（只能開新單） |
 
-非法轉移（如 Closed → Assigned、Open → Resolved）必須擋下，丟出自訂 Business Exception 並回傳明確錯誤碼；每次轉移寫入歷程表。
+非法轉移（如 Closed → Assigned、Open → Resolved）必須擋下，丟出自訂 Business Exception 並回傳明確錯誤碼（見 9.3）；每次轉移寫入歷程表。
+
+**重開期限（Resolved → Assigned）：** 從歷程表中最近一次轉為 Resolved 的時間起算 168 小時（日曆時間，含週末）。剛好 168 小時仍可重開，超過即拒絕。
+
+**重開的 SLA：** 不重算。保留原 `resolution_due_at`，清空 `resolved_at` 與 `resolution_breached`，再次進入 Resolved 時重新判定；停在 Resolved 的時間照算在解決時限內。回應時限的欄位不受重開影響。因此上表 Resolved 的「達成與否定案」在重開前僅為暫時定案。
 
 ### 3.3 SLA 計時規則
 
@@ -137,7 +141,7 @@
 
 - **停表期間的 due time 不會跟著平移**：若只在工單上疊加 `pausedMinutes`，沒有獨立的停表歷程表，會無法回答「這張單到底停了幾次、各停多久」，稽核時說不清楚。必須有獨立的 Pending 歷程表，每次進出各一筆記錄。
 - **工作日曆的邊界情況**：週五下班前（例如 17:59）開的 P2 工單，解決時限是「1 個工作天」，必須從下一個工作時段起算，不能簡單地加 24 小時，否則會把週末算進去。
-- **重開工單（Resolved → Assigned，7 天內）是否重算 SLA**：目前規則只明確說「轉派不重算 SLA」，但沒有明確說「重開」算不算一種特殊的轉派。這是容易被老師或面試官追問的灰色地帶，需要在實作前先決定好規則並寫進文件，而不是寫到一半才發現沒想清楚。
+- **重開工單（Resolved → Assigned，7 天內）是否重算 SLA**：已定案（2026-11-29）不重算，規則見 3.2。理由：問題沒解決，時鐘就不該停，也避免靠提早按 Resolved 提高達成率。已知限制：使用者較晚回報時，停在 Resolved 的時間仍算在 SLA 內；原本判定達成的工單可能在重開後變成逾期，日後 dashboard-service 的統計須能更新舊結果。
 
 ### 6.2 狀態機
 
@@ -162,7 +166,7 @@
 - [ ] 在工單資料上的分派準確率與延遲，需自行量測記錄
 - [ ] RabbitMQ 消費失敗處理策略（死信佇列 / 重試上限）尚未決定
 - [ ] 工作日曆計算（跳過週末）的實作方式尚未決定（手刻邏輯 or 套件）
-- [ ] 重開工單是否重算 SLA 的規則尚未定案（見 6.1）
+- [x] 重開工單是否重算 SLA：已定案（2026-11-29）不重算，再次 Resolved 時重新判定（見 3.2、6.1）
 - [ ] 停表分鐘（`paused_minutes`）以日曆分鐘或工作時間分鐘換算尚未決定；解決時限採工作時間（見 3.3），兩者基準需一致
 - [x] Keycloak 的儲存位置：已定案（2026-11-29）為與 MySQL 共用實例，另建 `keycloak_db` 與專屬資料庫帳號 `keycloak`；業務服務帳號 `app` 不授權此庫，`keycloak_db` 的資料表由 Keycloak 自行建立與管理
 - [x] 第三方登入：已定案（2026-11-29）GitHub 與 Google 兩者皆做
@@ -220,7 +224,7 @@ pause_histories                           -- 停表歷程
 - `paused_minutes` 是由 `pause_histories` 衍生的累計值，不是獨立輸入。每當一筆暫停紀錄寫入 `exited_at`（離開 Pending）時，在同一個交易中累加該段的 `exited_at − entered_at`（分鐘）。仍在 Pending（`exited_at` 為 NULL）的那一段尚未計入，因此 Pending 期間 `paused_minutes` 不變。
 - `pause_histories` 是事實來源；`paused_minutes` 與已結束的暫停紀錄總和應一致，兩者不一致視為資料錯誤。
 - `responded_at`：工單首次由 Open 進入 Assigned 時寫入，之後不再更新（轉派不改變、不重算）。
-- `resolved_at`：進入 Resolved 時寫入。重開（Resolved → Assigned）時此欄位如何處理，待 6.1 重開規則定案後決定。
+- `resolved_at`：進入 Resolved 時寫入。重開（Resolved → Assigned）時與 `resolution_breached` 一併清空，再次進入 Resolved 時重新寫入（見 3.2）。
 - 逾期判定（對應 3.3）：`response_breached` 為 `responded_at` 晚於 `response_due_at`；`resolution_breached` 為 `resolved_at` 扣除 `paused_minutes` 後晚於 `resolution_due_at`。
 
 ### 8.2 kb-service（kb_db）
@@ -260,6 +264,19 @@ articles
 | PUT | `/api/articles/{id}` | 更新文章 |
 | DELETE | `/api/articles/{id}` | 刪除文章 |
 
+### 9.3 錯誤回應
+
+格式為 `{code, message}`；欄位驗證錯誤另附各欄位的錯誤訊息。
+
+| 情況 | HTTP | code |
+|---|---|---|
+| 非法狀態轉移 | 409 | `INVALID_STATUS_TRANSITION` |
+| 超過重開期限 | 409 | `REOPEN_WINDOW_EXPIRED` |
+| 找不到工單 | 404 | `TICKET_NOT_FOUND` |
+| 請求內容不合法 | 400 | `VALIDATION_FAILED` |
+
+**操作者（過渡作法）：** Keycloak 整合前無法辨識呼叫者，經 API 的狀態轉移 `changed_by` 固定寫 `UNAUTHENTICATED`，request body 不提供操作者欄位；整合後改取 Token 內的身分。3.2「誰能轉出」的權限檢查也在 Keycloak 整合時實作。
+
 ## 10. 修訂紀錄
 
 | 日期 | 內容 |
@@ -271,3 +288,4 @@ articles
 | 2026-11-29 | 新增 Keycloak 作為身分提供者（服務表新增一列、新增 4.1 身分驗證與授權）；待確認事項新增儲存位置、第三方登入二擇一、角色清單三項 |
 | 2026-11-29 | 第 7 節定案 Keycloak 儲存位置：與 MySQL 共用實例，另建 `keycloak_db` 與專屬帳號 `keycloak`（`app` 不授權此庫） |
 | 2026-11-29 | 第三方登入定案為 GitHub 與 Google 兩者皆做；新增 4.2 Request ID 與日誌安全 |
+| 2026-11-29 | 重開 SLA 定案為不重算、再次 Resolved 時重新判定，並寫明 168 小時重開期限（3.2、6.1、第 7 節、8.1）；新增 9.3 錯誤回應與 `changed_by` 過渡作法 |
