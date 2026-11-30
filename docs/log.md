@@ -4,6 +4,31 @@
 
 ---
 
+## 2026-11-30（一）討論記錄 #13
+
+**本次完成（只改文件，沒有改程式）：定案角色權限、新增 Jev 工單打分**
+- 角色：`EMPLOYEE`、`ENGINEER`、`ADMIN`（兼主管），每個帳號一個角色；第三方登入首次只給 `EMPLOYEE`。權限對照見 `architecture.md` 4.1
+- 開單人不限角色都能關閉自己已 Resolved 的單
+- `tickets` 新增 `requester_id`；`assignee_id` 維持 `BIGINT`，以 Token 的 `engineer_id` 對應
+- 自動分派完成前，API 仍禁止 Open → Assigned（回 403）。手動操作無法把新工單派出去，權限只能用已指派的資料驗證
+- 新增 401 `UNAUTHORIZED`、403 `FORBIDDEN`；操作者記 Token 的 `preferred_username`
+- Jev 打分：難度、緊急、影響三項，各 5 級。只供顯示與清單排序，不影響優先級、SLA、分派與通知；只有 `ENGINEER`、`ADMIN` 看得到
+- 討論過分類能否改由 Jev 做：維持分類用 Spring AI（Structured Output 是課程要求，RAG 與 Function Calling 也仍需要它）
+
+**依據與限制：**
+- Jev `Score` 題型支援 2～10 級，來自網路搜尋結果摘要，沒有逐頁核對官方文件，也沒有實際呼叫 API
+
+**未決事項：**
+- Jev 打分的準確率與回應格式需實測
+- 5.2 與 6.3 對 Jev 是否重新選組的描述不一致，Jev 整合前須定案
+- 主管介入的通知方式、低信心（6.3 的人工複核佇列）由誰處理，Jev 整合時再定
+- Keycloak 任務需處理：既有工單的 `requester_id` 補值（含本機資料庫與 `data.sql`）、工程師帳號的 `engineer_id` 設定
+- 同時違反狀態機與權限時，回 409 還是 403 尚未定義
+- 打分增加 AI 整合階段（11/30–12/6）的工作量，目前第 2 週待辦尚未完成
+- `progress.md` 的「目前階段」標記仍在第 1 週，待使用者決定是否移動
+
+---
+
 ## 2026-11-30（一）討論記錄 #12
 
 **本次完成（以 `/dispatch` 流程：implementer → tester → reviewer）：主流程第 1 週「狀態轉移加樂觀鎖（`@Version`）」**

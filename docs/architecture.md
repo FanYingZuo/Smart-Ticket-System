@@ -14,7 +14,7 @@
 |---|---|---|
 | ticket-service | 工單生命週期、狀態機、SLA 計時、停表歷程、臨時停班登記 | 工單主表、狀態轉移歷程表、停表歷程表、臨時停班表 |
 | kb-service | 知識庫文章與向量索引 | KB 文章表、Chroma 向量庫 |
-| ai-assist-service | 工單自動分類（Structured Output）、RAG 解法建議、Function Calling、Jev 分派決策 | 無獨立資料表，呼叫 ticket-service / kb-service API |
+| ai-assist-service | 工單自動分類（Structured Output）、RAG 解法建議、Function Calling、Jev 分派決策、Jev 工單打分 | 無獨立資料表，呼叫 ticket-service / kb-service API |
 | dashboard-service | CQRS 查詢端：SLA 達成率、工程師負載 | 自己的讀取模型（由事件同步） |
 | notification-service | 異步通知 | 無獨立資料表（或通知歷程表） |
 | Keycloak（身分提供者） | 使用者登入、發放 Access Token、角色管理、第三方登入（GitHub、Google） | 使用者帳號與 realm 設定由 Keycloak 管理，不與業務服務共用資料表；儲存位置見第 7 節 |
@@ -43,8 +43,8 @@
 | Open | 回應與解決計時都在跑 | 系統（自動指派） | Assigned |
 | Assigned | 解決計時跑，回應計時停止 | 負責工程師 | Pending、Resolved |
 | Pending | 停表，不算在 SLA 內 | 負責工程師 | Assigned、Resolved |
-| Resolved | 停止計時，達成與否定案 | 負責工程師 | Closed、Assigned（7 天內重開） |
-| Closed | 不再變更 | 使用者或系統自動（7 天） | 無（只能開新單） |
+| Resolved | 停止計時，達成與否定案 | 轉 Assigned：負責工程師；轉 Closed：開單人，或系統自動（7 天） | Closed、Assigned（7 天內重開） |
+| Closed | 不再變更 | 無 | 無（只能開新單） |
 
 非法轉移（如 Closed → Assigned、Open → Resolved）必須擋下，丟出自訂 Business Exception 並回傳明確錯誤碼（見 9.3）；每次轉移寫入歷程表。
 
@@ -94,8 +94,34 @@
 - **定位**：Keycloak 作為 OIDC 身分提供者（Identity Provider），負責使用者登入、發放 Access Token、管理角色。
 - **驗證方式**：各業務服務（ticket-service、kb-service 等）以 OAuth2 Resource Server 方式驗證 Keycloak 發出的 JWT，不自行儲存使用者密碼，也不自行發 Token。
 - **第三方登入**：經 Keycloak 的 Identity Provider 串接 GitHub 與 Google（兩者皆支援）。應用程式不直接實作第三方 OAuth 流程。
-- **角色與權限**：至少兩種角色用於權限區隔，角色清單與各角色可執行的操作待定（見第 7 節）。
+- **角色與權限**：三個角色 `EMPLOYEE`、`ENGINEER`、`ADMIN`（兼主管），見下方「角色與權限對照」。
 - **服務間原則**：授權判斷以 Token 內的角色為準，業務服務不直接查詢 Keycloak 的資料庫。
+
+**角色指派：**
+- 每個帳號只給一個業務角色，權限不自動繼承。
+- GitHub、Google 首次登入只給 `EMPLOYEE`；`ENGINEER`、`ADMIN` 須在 Keycloak 手動指派。
+
+**角色與權限對照：**
+
+| 操作 | EMPLOYEE | ENGINEER | ADMIN |
+|---|---|---|---|
+| 建立工單 | 可 | 可 | 可 |
+| 查詢工單、轉移歷程、停表歷程 | 只限自己開的 | 全部 | 全部 |
+| Assigned、Pending、Resolved 之間的轉移（含重開） | 不可 | 只限自己負責的 | 不可 |
+| Resolved → Closed | 只限自己開的 | 只限自己開的 | 只限自己開的 |
+| 查看 Jev 分數 | 不可 | 可 | 可 |
+| KB 文章查詢 | 可 | 可 | 可 |
+| KB 文章新增、修改 | 不可 | 可 | 可 |
+| KB 文章刪除 | 不可 | 不可 | 可 |
+| 臨時停班登記、查詢、取消 | 不可 | 不可 | 可 |
+| 儀表板 | 不可 | 不可 | 可 |
+
+- 「開單人」指 Token 的 `sub` 等於工單的 `requester_id`，與角色無關。
+- 「負責工程師」指 `ENGINEER` 的 Token 內 `engineer_id` 等於工單的 `assignee_id`。`engineer_id` 是在 Keycloak 設定的使用者屬性，為不可重複的正整數；Token 缺少此值時不能做限負責工程師的轉移。
+- Open → Assigned 是系統動作，任何使用者角色都不能經 API 執行，自動分派完成前也一樣。
+- 7 天自動關閉由系統執行，不屬於任何使用者角色。
+- `/actuator/health` 不需要 Token。
+- 主管介入的對象是 `ADMIN`，目前只能查看工單，不能轉移或改派；通知方式與後續動作在 Jev 整合時定案。
 
 ## 4.2 Request ID 與日誌安全
 
@@ -149,6 +175,24 @@
 - **降級路徑**：Jev 逾時或回傳錯誤時，退回規則式分派（依 Spring AI 判斷的 category 直接對應固定組別），並記錄一筆「降級事件」供後續檢討使用率與準確度。
 - **成本考量**：輸入計費（約 $0.042 / 百萬 token），輸出免費；單張工單的呼叫成本可忽略不計，適合高頻呼叫。
 
+### 5.3 Jev — 工單打分
+
+對每張工單打三個分數：處理難度、緊急程度、影響範圍。使用 Jev 的 `Score` 題型，各分 5 級：
+
+| 分數 | 處理難度 | 緊急程度 | 影響範圍 |
+|---|---|---|---|
+| 1 | 照標準步驟即可完成 | 可以之後再處理 | 只影響一人，有替代方法 |
+| 2 | 需要簡單排查 | 稍有不便，工作可繼續 | 一人的工作受阻 |
+| 3 | 需要分析多個可能原因 | 部分工作受阻 | 一個小組受影響 |
+| 4 | 需要跨系統或跨組合作 | 重要工作受阻，替代方法有限 | 一個部門受影響 |
+| 5 | 原因不明或需要外部廠商支援 | 工作完全停擺，不能等 | 多個部門或全公司受影響 |
+
+- **呼叫方式**：三題與分派決策的問題放在同一個請求。由 ai-assist-service 呼叫 Jev，結果透過 ticket-service API 寫入工單（8.1）。
+- **分數格式**：儲存為 1.00～5.00，可帶小數。`Score` 題型的實際請求與回應格式尚未實測；若回傳刻度不是 1～5，換算後再存。
+- **用途**：只供顯示與工單清單排序，沒有分數的工單排在最後。分數不影響優先級、SLA、分派與通知；緊急程度不取代 P1～P3，影響範圍不取代主管介入判斷。
+- **可見範圍**：只有 `ENGINEER`、`ADMIN` 看得到分數（見 4.1）。
+- **失敗處理**：Jev 逾時、回傳錯誤，或某個分數缺漏、超出範圍時，該分數存 `NULL` 並記錄事件；不用規則推算分數，也不影響建單與分派。
+
 ## 6. 邏輯盲點與容易出錯的地方
 
 這一節記錄設計時已經意識到、但容易在實作中漏掉或做錯的地方，供日後實作與代碼審查時對照。
@@ -190,7 +234,9 @@
 - [x] Keycloak 的儲存位置：已定案（2026-11-29）為與 MySQL 共用實例，另建 `keycloak_db` 與專屬資料庫帳號 `keycloak`；業務服務帳號 `app` 不授權此庫，`keycloak_db` 的資料表由 Keycloak 自行建立與管理
 - [x] 第三方登入：已定案（2026-11-29）GitHub 與 Google 兩者皆做
 - [ ] 需使用者自行建立 GitHub OAuth App 與 Google OAuth 用戶端，取得各自的 Client ID 與 Secret（【人工】）
-- [ ] 角色清單與各角色權限對照尚未定義（至少兩種角色）
+- [x] 角色清單與各角色權限對照：已定案（2026-11-30）為 `EMPLOYEE`、`ENGINEER`、`ADMIN` 三角色（見 4.1）
+- [ ] Jev 打分的準確率，以及 `Score` 題型的實際請求與回應格式，需實測確認（見 5.3）
+- [ ] 5.2 與 6.3 對 Jev 是否重新選組的描述不一致（5.2 列「選哪一組」為 Jev 的判斷，6.3 寫 Jev 只處理是否 override），Jev 整合前須定案
 
 ## 8. ER 關聯圖
 
@@ -206,7 +252,11 @@ tickets
 ├── status          ENUM('OPEN','ASSIGNED','PENDING','RESOLVED','CLOSED') NOT NULL
 ├── suggested_team  VARCHAR(255)          -- AI 建議的組別
 ├── assigned_team   VARCHAR(255)          -- 實際指派的組別
-├── assignee_id     BIGINT NULL           -- 負責工程師 ID
+├── assignee_id     BIGINT NULL           -- 負責工程師 ID，對應 Token 的 engineer_id（見 4.1）
+├── requester_id    VARCHAR(36) NOT NULL  -- 開單人，Keycloak 使用者 ID（Token 的 sub）
+├── difficulty_score DECIMAL(3,2) NULL    -- Jev 打分：處理難度 1.00～5.00（見 5.3）
+├── urgency_score   DECIMAL(3,2) NULL     -- Jev 打分：緊急程度 1.00～5.00
+├── impact_score    DECIMAL(3,2) NULL     -- Jev 打分：影響範圍 1.00～5.00
 ├── response_due_at DATETIME              -- 回應時限到期時間
 ├── resolution_due_at DATETIME            -- 解決時限到期時間
 ├── responded_at    DATETIME NULL         -- 實際回應時間（首次進入 Assigned）；NULL 表示尚未回應
@@ -289,7 +339,9 @@ articles
 | GET | `/api/work-closures` | 查詢臨時停班（可依期間篩選，預設不含已取消） |
 | POST | `/api/work-closures/{id}/cancel` | 取消誤登的臨時停班（寫入取消者與時間，不刪除） |
 
-**臨時停班 API 的權限：** 只限管理者角色。Keycloak 整合前無法辨識呼叫者，`created_by`、`cancelled_by` 比照狀態轉移固定寫 `UNAUTHENTICATED`；因此排在 Keycloak 整合與角色權限之後實作。
+**權限：** 各端點依 4.1「角色與權限對照」。工單清單可依 5.3 的三個分數排序，沒有分數的排最後；回應只對 `ENGINEER`、`ADMIN` 提供分數，`EMPLOYEE` 也不能依分數排序。
+
+**臨時停班 API 的權限：** 只限管理者角色（`ADMIN`）。`created_by`、`cancelled_by` 依 9.3 的操作者規則記錄；排在 Keycloak 整合與角色權限之後實作。
 
 ### 9.2 kb-service（port 8082）
 
@@ -315,8 +367,10 @@ articles
 | 找不到臨時停班紀錄 | 404 | `WORK_CLOSURE_NOT_FOUND` |
 | 臨時停班已取消，不可再取消 | 409 | `WORK_CLOSURE_ALREADY_CANCELLED` |
 | 請求內容不合法 | 400 | `VALIDATION_FAILED` |
+| 未帶 Token 或 Token 無效 | 401 | `UNAUTHORIZED` |
+| 權限不足（含存取他人的工單、經 API 執行 Open → Assigned） | 403 | `FORBIDDEN` |
 
-**操作者（過渡作法）：** Keycloak 整合前無法辨識呼叫者，經 API 的狀態轉移 `changed_by` 固定寫 `UNAUTHENTICATED`，request body 不提供操作者欄位；整合後改取 Token 內的身分。3.2「誰能轉出」的權限檢查也在 Keycloak 整合時實作。
+**操作者：** request body 不提供操作者欄位。Keycloak 整合後，經 API 的操作記錄 Token 的 `preferred_username`；系統動作記 `SYSTEM`。整合前的過渡作法為固定寫 `UNAUTHENTICATED`。3.2「誰能轉出」的權限檢查在 Keycloak 整合與角色權限時實作。
 
 ## 10. 修訂紀錄
 
@@ -333,3 +387,5 @@ articles
 | 2026-11-30 | 定案 SLA 工作日曆：1 工作天 = 540 工作分鐘、P1/P2 回應按日曆時間、Asia/Taipei、設定檔維護休假日與補班日；停表分鐘改以工作時間分鐘計算；逾期改為事件發生時以當下日曆判定，due time 僅供顯示（3.1、3.3、6.1、第 7 節、8.1） |
 | 2026-11-30 | 臨時停班改以資料庫登記：新增 `work_closures` 表與三個管理 API，支援部分時段停班、取消不刪除，限管理者；年度行事曆維持設定檔；記錄不採用手動開關計時的理由（第 2 節、3.3、6.1、第 7 節、8.1、9.1、9.3） |
 | 2026-11-30 | 定案狀態轉移併發衝突的回應：409 `CONCURRENT_MODIFICATION`（9.3） |
+| 2026-11-30 | 定案三角色與權限對照，開單人（不限角色）可關閉自己的單；`tickets` 新增 `requester_id`；工程師以 Token 的 `engineer_id` 對應；新增 401、403 錯誤碼與操作者規則（3.2、4.1、第 7 節、8.1、9.1、9.3） |
+| 2026-11-30 | 新增 Jev 工單打分（難度、緊急、影響，各 5 級，只供顯示與排序）：`tickets` 新增三個分數欄位（第 2 節、4.1、5.3、第 7 節、8.1、9.1） |

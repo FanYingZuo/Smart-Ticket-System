@@ -54,6 +54,7 @@
 - [ ] Spring AI：Chat、PromptTemplate、Structured Output（TicketTriage）、Function Calling
 - [ ] Chroma RAG：文件入庫、檢索問答、來源引用
 - [ ] Jev 分派決策整合，含降級路徑與型別檢查
+- [ ] Jev 工單打分（難度、緊急、影響）：含範圍檢查、失敗處理與清單排序，排在分派決策與降級路徑之後（見 architecture.md 5.3）
 
 ### 收尾（12/7–12/10）
 - [ ] dashboard-service CQRS 查詢端（SLA 達成率、工程師負載）
