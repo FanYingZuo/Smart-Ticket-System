@@ -39,6 +39,7 @@
 - [x] 兩個計時器（回應 / 解決）分開計算
 - [x] Pending 停表與進出歷程
 - [x] 狀態轉移加樂觀鎖（`@Version`）
+- [ ] 錯誤回應 log：ticket-service 每個 9.3 格式的錯誤回應寫一行 `WARN`（錯誤碼、HTTP 狀態），帶 request id、不含請求內容，附測試（見 architecture.md 4.2）
 
 ### 第 2 週（11/23–11/29）：安全與異步
 - [ ] Keycloak 整合：登入發 Token、API 驗證
