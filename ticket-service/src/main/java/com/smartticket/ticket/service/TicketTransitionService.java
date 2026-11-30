@@ -7,6 +7,7 @@ import com.smartticket.ticket.entity.Ticket;
 import com.smartticket.ticket.entity.TicketStatus;
 import com.smartticket.ticket.exception.BusinessException;
 import com.smartticket.ticket.exception.ErrorCode;
+import com.smartticket.ticket.exception.TicketDataInconsistencyException;
 import com.smartticket.ticket.repository.PauseHistoryRepository;
 import com.smartticket.ticket.repository.StatusTransitionRepository;
 import com.smartticket.ticket.repository.TicketRepository;
@@ -40,7 +41,7 @@ public class TicketTransitionService {
      * <p>
      * 併發衝突回 409 依賴 REPEATABLE READ 隔離層級（MySQL 預設值，專案未另外指定）：
      * 停表一致性檢查必須與讀出工單時看到同一份快照。若在 READ COMMITTED 下，檢查可能讀到
-     * 另一個交易剛 commit 的停表紀錄，改丟 {@link IllegalStateException}（回 500，交易仍回滾）。
+     * 另一個交易剛 commit 的停表紀錄，改丟 {@link TicketDataInconsistencyException}（回 500，交易仍回滾）。
      *
      * @param reason    轉移原因，可為 null
      * @param changedBy 操作者，由呼叫端決定
@@ -89,14 +90,14 @@ public class TicketTransitionService {
      *       轉為 Resolved 時由 {@link #applySla} 依全部紀錄重算。</li>
      * </ul>
      *
-     * @throws IllegalStateException 停表紀錄與工單狀態不一致
+     * @throws TicketDataInconsistencyException 停表紀錄與工單狀態不一致
      */
     private void applyPause(Ticket ticket, TicketStatus fromStatus, TicketStatus toStatus, String reason,
                             LocalDateTime now) {
         if (fromStatus == TicketStatus.PENDING) {
             PauseHistory pause = pauseHistoryRepository.findByTicketIdAndExitedAtIsNull(ticket.getId())
                     // 資料錯誤：不補建紀錄，拒絕轉移
-                    .orElseThrow(() -> new IllegalStateException(
+                    .orElseThrow(() -> new TicketDataInconsistencyException(
                             "工單 " + ticket.getId() + " 為 PENDING，但沒有未結束的停表紀錄"));
             pause.setExitedAt(now);
             if (toStatus == TicketStatus.ASSIGNED) {
@@ -106,7 +107,7 @@ public class TicketTransitionService {
         } else if (toStatus == TicketStatus.PENDING || toStatus == TicketStatus.RESOLVED) {
             if (pauseHistoryRepository.findByTicketIdAndExitedAtIsNull(ticket.getId()).isPresent()) {
                 // 資料錯誤：不在 Pending 的工單不應有未結束的停表紀錄
-                throw new IllegalStateException(
+                throw new TicketDataInconsistencyException(
                         "工單 " + ticket.getId() + " 為 " + fromStatus + "，卻有未結束的停表紀錄");
             }
             if (toStatus == TicketStatus.PENDING) {
@@ -152,7 +153,7 @@ public class TicketTransitionService {
                 .findFirstByTicketIdAndToStatusOrderByChangedAtDesc(ticketId, TicketStatus.RESOLVED)
                 .map(StatusTransition::getChangedAt)
                 // 資料錯誤（規格未定義）：無法判斷期限就不放行，以系統錯誤呈現
-                .orElseThrow(() -> new IllegalStateException(
+                .orElseThrow(() -> new TicketDataInconsistencyException(
                         "工單 " + ticketId + " 為 RESOLVED，但歷程中沒有轉為 RESOLVED 的紀錄"));
 
         if (now.isAfter(lastResolvedAt.plus(REOPEN_WINDOW))) {

@@ -43,6 +43,11 @@ public class RequestIdValve extends ValveBase {
         }
     }
 
+    /** 本 Valve 為請求決定的 id；未進入 pipeline 就被 Tomcat 拒絕的請求為 null。 */
+    static String requestIdOf(Request request) {
+        return request.getAttribute(ATTRIBUTE_NAME) instanceof String id ? id : null;
+    }
+
     private String resolveRequestId(Request request) {
         // async dispatch 會再次經過本 Valve，沿用第一次決定的 id
         if (request.getAttribute(ATTRIBUTE_NAME) instanceof String existing) {

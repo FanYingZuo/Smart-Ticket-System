@@ -5,3 +5,14 @@ logging:
   pattern:
     # 每筆 log 在層級後面印出 request id（請求以外的 log 顯示 []）
     level: "%5p [%X{requestId:-}]"
+  level:
+    # 以下 logger 會把例外訊息或請求內容原文寫進 log，可能含使用者輸入值或敏感資料（architecture.md 4.2）。
+    # 對應的錯誤回應改由 ErrorLogValve 記錄（方法、路徑、狀態、原因；500 附清理後的堆疊與 SQL 錯誤代碼）。
+    # SQL 錯誤訊息含欄位值
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "off"
+    # "Resolved [例外原文]" 的 WARN 含輸入值
+    org.springframework.web.servlet.mvc.support.DefaultHandlerExceptionResolver: error
+    # 以下三個在 INFO 寫出原始的請求行、header、參數或 cookie
+    org.apache.coyote.http11.Http11Processor: warn
+    org.apache.tomcat.util.http.Parameters: warn
+    org.apache.tomcat.util.http.parser.Cookie: warn

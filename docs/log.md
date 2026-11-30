@@ -4,6 +4,34 @@
 
 ---
 
+## 2026-12-01（二）討論記錄 #16
+
+**本次完成（/dispatch）：完整錯誤 log（ticket-service、kb-service）**
+- 每個 400 以上回應記一行：方法、路徑、狀態、錯誤碼、原因；4xx 為 `WARN`、5xx 為 `ERROR`。500 附例外類型與堆疊
+- 單一寫入點為 engine 層的 `ErrorLogValve`，不經 `@RestControllerAdvice` 的回應也會記到
+- 堆疊保留類別、行號與 cause 鏈；例外訊息只寫實作 `SafeLogMessage` 的本系統例外，`SQLException` 另附 SQLState 與 errorCode
+- 關閉或調高層級的 logger（避免寫出框架例外原文或重複記錄）：DispatcherServlet 的 Tomcat wrapper logger、Hibernate `SqlExceptionHelper` 關閉；`DefaultHandlerExceptionResolver` 調為 `error`；Coyote `Http11Processor`、Tomcat `Parameters`、`http.parser.Cookie` 調為 `warn`
+- 審查發現並修正：`Accept` 不接受 JSON 時，`/error` 的二次例外蓋掉原始例外，原因與 500 堆疊記錯。另在回應已送出後的 5xx 紀錄加註
+- 修正後以 JDK 21 執行 `mvn -q clean test` 通過：ticket-service 295 項、kb-service 39 項。修正後沒有再做一次獨立審查
+- 沒有做 docker 健康檢查，沒有用 MySQL 實測
+
+**審查建議，本次保留（不屬本任務或尚未實測）：**
+- 帶 `Accept: text/xml` 的業務錯誤（例如找不到工單的轉移請求）回 500 空內容而非 404，並多一行框架的 `Failure in @ExceptionHandler` WARN。推斷是原本就有的行為，未在改動前的版本實測；建議另開小任務
+- 仍可能寫出框架例外原文的路徑：Hikari `ProxyConnection`（H2 鎖逾時時實測會寫出例外訊息與參數化 SQL，未看到欄位值）、交易 rollback 失敗、Tomcat 在 `/error` 處理失敗時的紀錄（後兩者本次審查未觸發）。審查未發現實際洩漏敏感值，但 4.2 的要求涵蓋任何 log，尚未處理
+- `SqlExceptionHelper` 關閉後，資料庫造成的錯誤看不出是哪個欄位或約束；之後的排程、RabbitMQ 消費端也會受影響
+- 回應已送出（200）後的框架例外可能沒有任何 log；目前沒有串流端點
+- 兩服務各有一份相同的錯誤 log 類別（沒有共用模組），修改時須兩邊同步
+- `BusinessException`、`TicketDataInconsistencyException` 因 `SafeLogMessage` 依賴 `web` 套件，暫不調整
+
+**未決事項：**
+- 401、403 只用測試 filter 模擬，Keycloak 整合時再實測
+- 本機預設的 JDK 25 重新編譯 ticket-service 時 Lombok 不執行、編譯失敗（既有問題），本次測試改用 JDK 21
+- 實作過程誤在專案外產生空檔 `Desktop\adv.py`，依規定未刪除，待使用者處理
+- log 寫檔與查詢是下一個任務；堆疊只有首行帶 request id，查詢指令須擷取整段
+- 其餘維持 #15 的狀態
+
+---
+
 ## 2026-11-30（一）討論記錄 #15
 
 **本次完成（只改文件，沒有改程式）：依實際查錯需求改寫日誌要求，取代 #14 的版本**

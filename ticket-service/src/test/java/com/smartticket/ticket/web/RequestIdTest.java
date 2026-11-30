@@ -159,8 +159,8 @@ class RequestIdTest {
         assertThat(response.statusCode()).isEqualTo(400);
         assertThat(response.headers().allValues(HEADER)).containsExactly("bad-request-1");
         String thread = awaitRequestCompletion().thread();
-        assertThat(linesOnThread(output.getAll().substring(start), thread))
-                .anyMatch(line -> line.contains("MissingServletRequestParameterException"))
+        assertThat(linesOnThread(awaitErrorRecord(output, start), thread))
+                .anyMatch(line -> line.contains("缺少必填參數 marker"))
                 .anyMatch(line -> line.contains("building error attributes"))
                 .allSatisfy(line -> assertThat(line).contains("[bad-request-1]"));
     }
@@ -200,7 +200,7 @@ class RequestIdTest {
         assertThat(response.statusCode()).isEqualTo(500);
         assertThat(response.headers().allValues(HEADER)).containsExactly("boom-1");
         String thread = awaitRequestCompletion().thread();
-        assertAllRequestLogLinesCarry(output.getAll().substring(start), thread, "boom-1");
+        assertAllRequestLogLinesCarry(awaitErrorRecord(output, start), thread, "boom-1");
     }
 
     @Test
@@ -213,7 +213,7 @@ class RequestIdTest {
         String id = singleRequestId(response);
         assertThat(id).matches(VALID_ID);
         String thread = awaitRequestCompletion().thread();
-        assertAllRequestLogLinesCarry(output.getAll().substring(start), thread, id);
+        assertAllRequestLogLinesCarry(awaitErrorRecord(output, start), thread, id);
     }
 
     @Test
@@ -243,14 +243,23 @@ class RequestIdTest {
     /** @param requestOutput 僅限發送該請求之後的輸出，排除 context 啟動等請求以外的 log */
     private static void assertAllRequestLogLinesCarry(String requestOutput, String thread, String id) {
         List<String> lines = linesOnThread(requestOutput, thread);
-        // Tomcat 在 filter 鏈之外記錄的例外 log 必須存在且帶 id
+        // 在 filter 鏈之外寫出的錯誤紀錄必須存在且帶 id
         assertThat(lines)
-                .filteredOn(line -> line.contains("Servlet.service()"))
+                .filteredOn(line -> line.contains("ErrorLogValve"))
                 .singleElement()
                 .satisfies(line -> assertThat(line).contains("ERROR [" + id + "]"));
         // error dispatch 階段的 log
         assertThat(lines).anyMatch(line -> line.contains("building error attributes"));
         assertThat(lines).allSatisfy(line -> assertThat(line).contains("[" + id + "]"));
+    }
+
+    /** 錯誤紀錄在請求通過所有 Valve 之後才寫入；回傳出現紀錄後、從 start 起的輸出。 */
+    private static String awaitErrorRecord(CapturedOutput output, int start) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!output.getAll().substring(start).contains("ErrorLogValve") && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+        return output.getAll().substring(start);
     }
 
     private static List<String> linesContaining(CapturedOutput output, String text) {
