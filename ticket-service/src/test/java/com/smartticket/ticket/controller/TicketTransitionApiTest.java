@@ -2,6 +2,7 @@ package com.smartticket.ticket.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartticket.ticket.config.BusinessTimeZone;
 import com.smartticket.ticket.entity.Priority;
 import com.smartticket.ticket.entity.StatusTransition;
 import com.smartticket.ticket.entity.Ticket;
@@ -123,7 +124,7 @@ class TicketTransitionApiTest {
         resolved.setFromStatus(TicketStatus.ASSIGNED);
         resolved.setToStatus(TicketStatus.RESOLVED);
         resolved.setChangedBy("seed");
-        resolved.setChangedAt(LocalDateTime.now().minusHours(169));
+        resolved.setChangedAt(BusinessTimeZone.now().minusHours(169));
         statusTransitionRepository.save(resolved);
 
         HttpResponse<String> response = put(id, "{\"toStatus\":\"ASSIGNED\"}");

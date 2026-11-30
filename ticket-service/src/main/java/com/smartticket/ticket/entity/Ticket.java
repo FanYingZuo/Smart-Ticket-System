@@ -1,11 +1,13 @@
 package com.smartticket.ticket.entity;
 
+import com.smartticket.ticket.config.BusinessTimeZone;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -75,10 +77,16 @@ public class Ticket {
     @OrderBy("enteredAt ASC")
     private List<PauseHistory> pauseHistories = new ArrayList<>();
 
+    // 時間一律以 Asia/Taipei 當地時間取得（architecture.md 3.3），不依賴 JVM 預設時區
     @PrePersist
     protected void onCreate() {
-        createdAt = LocalDateTime.now();
-        updatedAt = LocalDateTime.now();
+        LocalDateTime now = BusinessTimeZone.now();
+        // 呼叫端已指定建單時間（例如依注入的 Clock 取得）時沿用，SLA 起算點才會與到期時間計算一致
+        if (createdAt == null) {
+            // 截到微秒，與 Service 取得的轉移時間及資料庫精度一致
+            createdAt = now.truncatedTo(ChronoUnit.MICROS);
+        }
+        updatedAt = now;
         if (status == null) {
             status = TicketStatus.OPEN;
         }
@@ -86,6 +94,6 @@ public class Ticket {
 
     @PreUpdate
     protected void onUpdate() {
-        updatedAt = LocalDateTime.now();
+        updatedAt = BusinessTimeZone.now();
     }
 }

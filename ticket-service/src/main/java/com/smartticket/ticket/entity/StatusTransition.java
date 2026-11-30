@@ -1,11 +1,13 @@
 package com.smartticket.ticket.entity;
 
+import com.smartticket.ticket.config.BusinessTimeZone;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 
 @Entity
 @Table(name = "status_transitions")
@@ -41,7 +43,8 @@ public class StatusTransition {
     @PrePersist
     protected void onCreate() {
         if (changedAt == null) {
-            changedAt = LocalDateTime.now();
+            // 與 Ticket 相同，以 Asia/Taipei 當地時間取得，截到微秒與資料庫精度一致
+            changedAt = BusinessTimeZone.now().truncatedTo(ChronoUnit.MICROS);
         }
     }
 }

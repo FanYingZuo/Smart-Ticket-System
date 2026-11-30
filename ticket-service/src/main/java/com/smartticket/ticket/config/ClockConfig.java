@@ -8,9 +8,9 @@ import java.time.Clock;
 @Configuration(proxyBeanMethods = false)
 public class ClockConfig {
 
-    /** 使用系統預設時區，與 Entity 既有的 LocalDateTime.now() 一致。 */
+    /** 固定使用 Asia/Taipei，與 Entity 回呼取時間的時區一致（見 {@link BusinessTimeZone}）。 */
     @Bean
     Clock clock() {
-        return Clock.systemDefaultZone();
+        return Clock.system(BusinessTimeZone.ZONE);
     }
 }

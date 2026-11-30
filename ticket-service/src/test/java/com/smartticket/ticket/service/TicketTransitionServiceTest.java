@@ -1,5 +1,6 @@
 package com.smartticket.ticket.service;
 
+import com.smartticket.ticket.config.BusinessTimeZone;
 import com.smartticket.ticket.entity.Priority;
 import com.smartticket.ticket.entity.StatusTransition;
 import com.smartticket.ticket.entity.Ticket;
@@ -144,24 +145,46 @@ class TicketTransitionServiceTest {
         assertThat(statusTransitionRepository.count()).isZero();
     }
 
-    /** 這個階段只負責狀態與歷程，SLA 計時欄位與停表資料不得被更動。 */
-    @Test
-    void transitionsLeaveSlaFieldsUntouched() {
-        Long id = ticketIn(TicketStatus.OPEN);
+    /**
+     * 只有首次 Open → Assigned、進入 Resolved、重開這三種轉移會寫 SLA 欄位；
+     * 其餘轉移（進出 Pending、結案）不得更動任何 SLA 欄位，due time 也不在轉移時重算。
+     * 詳細的 SLA 判定見 TicketSlaTransitionTest。
+     */
+    @ParameterizedTest(name = "{0} -> {1}")
+    @MethodSource("transitionsWithoutSlaEvent")
+    void transitionsWithoutSlaEvent_leaveSlaFieldsUntouched(TicketStatus from, TicketStatus to) {
+        Long id = ticketIn(from);
+        Ticket seeded = ticketRepository.findById(id).orElseThrow();
+        seeded.setResponseDueAt(NOW.minusMinutes(5));
+        seeded.setResolutionDueAt(NOW.plusHours(3));
+        seeded.setRespondedAt(from == TicketStatus.PENDING ? null : NOW.minusMinutes(30));
+        seeded.setResponseBreached(from == TicketStatus.PENDING ? null : Boolean.TRUE);
+        seeded.setResolvedAt(from == TicketStatus.RESOLVED ? NOW.minusHours(1) : null);
+        seeded.setResolutionBreached(from == TicketStatus.RESOLVED ? Boolean.FALSE : null);
+        seeded.setPausedMinutes(42L);
+        ticketRepository.save(seeded);
+        Ticket before = ticketRepository.findById(id).orElseThrow();
 
-        for (TicketStatus next : List.of(TicketStatus.ASSIGNED, TicketStatus.PENDING,
-                TicketStatus.RESOLVED, TicketStatus.ASSIGNED)) {
-            service.transition(id, next, null, "engineer_a");
-        }
+        service.transition(id, to, null, "engineer_a");
 
-        Ticket reloaded = ticketRepository.findById(id).orElseThrow();
-        assertThat(reloaded.getRespondedAt()).isNull();
-        assertThat(reloaded.getResolvedAt()).isNull();
-        assertThat(reloaded.getResponseBreached()).isNull();
-        assertThat(reloaded.getResolutionBreached()).isNull();
-        assertThat(reloaded.getResponseDueAt()).isNull();
-        assertThat(reloaded.getResolutionDueAt()).isNull();
-        assertThat(reloaded.getPausedMinutes()).isZero();
+        Ticket after = ticketRepository.findById(id).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(to);
+        assertThat(after.getResponseDueAt()).isEqualTo(before.getResponseDueAt());
+        assertThat(after.getResolutionDueAt()).isEqualTo(before.getResolutionDueAt());
+        // PENDING -> ASSIGNED 不是首次 Open -> Assigned，即使 responded_at 為 NULL 也不寫入
+        assertThat(after.getRespondedAt()).isEqualTo(before.getRespondedAt());
+        assertThat(after.getResponseBreached()).isEqualTo(before.getResponseBreached());
+        assertThat(after.getResolvedAt()).isEqualTo(before.getResolvedAt());
+        assertThat(after.getResolutionBreached()).isEqualTo(before.getResolutionBreached());
+        assertThat(after.getPausedMinutes()).isEqualTo(42L);
+        assertThat(after.getCreatedAt()).isEqualTo(before.getCreatedAt());
+    }
+
+    static Stream<Arguments> transitionsWithoutSlaEvent() {
+        return Stream.of(
+                Arguments.of(TicketStatus.ASSIGNED, TicketStatus.PENDING),
+                Arguments.of(TicketStatus.PENDING, TicketStatus.ASSIGNED),
+                Arguments.of(TicketStatus.RESOLVED, TicketStatus.CLOSED));
     }
 
     // ---- 重開期限 ----
@@ -289,6 +312,28 @@ class TicketTransitionServiceTest {
 
         assertThat(statusOf(id)).isEqualTo(TicketStatus.OPEN);
         assertThat(histories(id)).isEmpty();
+        // SLA 欄位與狀態、歷程在同一個交易，一併回復
+        Ticket reloaded = ticketRepository.findById(id).orElseThrow();
+        assertThat(reloaded.getRespondedAt()).isNull();
+        assertThat(reloaded.getResponseBreached()).isNull();
+    }
+
+    /** 進入 Resolved 的歷程寫入失敗時，resolved_at、逾期結果與重算的停表分鐘都不得留下。 */
+    @Test
+    void historyWriteFailure_rollsBackResolutionFields() {
+        Long id = ticketIn(TicketStatus.ASSIGNED);
+        Ticket seeded = ticketRepository.findById(id).orElseThrow();
+        seeded.setPausedMinutes(7L);
+        ticketRepository.save(seeded);
+
+        assertThatThrownBy(() -> service.transition(id, TicketStatus.RESOLVED, null, "x".repeat(256)))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        Ticket reloaded = ticketRepository.findById(id).orElseThrow();
+        assertThat(reloaded.getStatus()).isEqualTo(TicketStatus.ASSIGNED);
+        assertThat(reloaded.getResolvedAt()).isNull();
+        assertThat(reloaded.getResolutionBreached()).isNull();
+        assertThat(reloaded.getPausedMinutes()).isEqualTo(7L);
     }
 
     /** 歷程先寫入、工單狀態到 commit 時才更新失敗：歷程也必須一併回復。 */
@@ -316,6 +361,8 @@ class TicketTransitionServiceTest {
         ticket.setTitle("測試工單");
         ticket.setPriority(Priority.P2);
         ticket.setStatus(status);
+        // 建單時間對齊測試時鐘，避免 SLA 判定以真實時間為起點
+        ticket.setCreatedAt(NOW.minusHours(2));
         Long id = ticketRepository.save(ticket).getId();
         if (status == TicketStatus.RESOLVED) {
             addHistory(id, TicketStatus.ASSIGNED, TicketStatus.RESOLVED, NOW.minusHours(1));
@@ -365,10 +412,10 @@ class TicketTransitionServiceTest {
         return histories(ticketId).stream().map(StatusTransition::getId).toList();
     }
 
-    /** 可由測試調整時間的時鐘，時區與正式環境一樣用系統預設值。 */
+    /** 可由測試調整時間的時鐘，時區與正式環境一樣固定為 Asia/Taipei。 */
     static class MutableClock extends Clock {
 
-        private final ZoneId zone = ZoneId.systemDefault();
+        private final ZoneId zone = BusinessTimeZone.ZONE;
         private Instant instant = Instant.EPOCH;
 
         void set(LocalDateTime time) {

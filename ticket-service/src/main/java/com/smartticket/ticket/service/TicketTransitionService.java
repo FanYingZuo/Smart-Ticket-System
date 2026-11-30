@@ -1,12 +1,15 @@
 package com.smartticket.ticket.service;
 
+import com.smartticket.ticket.config.BusinessTimeZone;
 import com.smartticket.ticket.entity.StatusTransition;
 import com.smartticket.ticket.entity.Ticket;
 import com.smartticket.ticket.entity.TicketStatus;
 import com.smartticket.ticket.exception.BusinessException;
 import com.smartticket.ticket.exception.ErrorCode;
+import com.smartticket.ticket.repository.PauseHistoryRepository;
 import com.smartticket.ticket.repository.StatusTransitionRepository;
 import com.smartticket.ticket.repository.TicketRepository;
+import com.smartticket.ticket.sla.SlaCalculator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +29,8 @@ public class TicketTransitionService {
 
     private final TicketRepository ticketRepository;
     private final StatusTransitionRepository statusTransitionRepository;
+    private final PauseHistoryRepository pauseHistoryRepository;
+    private final SlaCalculator slaCalculator;
     private final Clock clock;
 
     /**
@@ -47,13 +52,14 @@ public class TicketTransitionService {
                     "不允許的狀態轉移：" + fromStatus + " -> " + toStatus);
         }
 
-        // 截到微秒，與資料庫可保存的精度一致，避免寫入時進位影響期限判斷
-        LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
+        // 以 Asia/Taipei 當地時間取得，截到微秒，與資料庫可保存的精度一致，避免寫入時進位影響期限判斷
+        LocalDateTime now = BusinessTimeZone.now(clock).truncatedTo(ChronoUnit.MICROS);
         if (fromStatus == TicketStatus.RESOLVED && toStatus == TicketStatus.ASSIGNED) {
             checkReopenWindow(ticketId, now);
         }
 
         ticket.setStatus(toStatus);
+        applySla(ticket, fromStatus, toStatus, now);
 
         StatusTransition history = new StatusTransition();
         history.setTicket(ticket);
@@ -65,6 +71,33 @@ public class TicketTransitionService {
         statusTransitionRepository.save(history);
 
         return ticket;
+    }
+
+    /**
+     * 依轉移寫入 SLA 欄位（architecture.md 3.2、3.3、8.1），與狀態變更、歷程寫入在同一個交易。
+     * 逾期一律以當下的日曆重算，不比對 due time；due time 不在轉移時更動。
+     */
+    private void applySla(Ticket ticket, TicketStatus fromStatus, TicketStatus toStatus, LocalDateTime now) {
+        if (fromStatus == TicketStatus.OPEN && toStatus == TicketStatus.ASSIGNED) {
+            // 只在首次進入 Assigned 時寫入；轉派、重開都不更新回應欄位
+            if (ticket.getRespondedAt() == null) {
+                ticket.setRespondedAt(now);
+                ticket.setResponseBreached(slaCalculator.isResponseBreached(
+                        ticket.getPriority(), ticket.getCreatedAt(), now));
+            }
+        } else if (toStatus == TicketStatus.RESOLVED) {
+            // 依已結束的停表紀錄以當下日曆重算並寫回，再做逾期判定
+            long pausedMinutes = slaCalculator.pausedWorkingMinutes(
+                    pauseHistoryRepository.findByTicketIdOrderByEnteredAtAsc(ticket.getId()));
+            ticket.setPausedMinutes(pausedMinutes);
+            ticket.setResolvedAt(now);
+            ticket.setResolutionBreached(slaCalculator.isResolutionBreached(
+                    ticket.getPriority(), ticket.getCreatedAt(), now, pausedMinutes));
+        } else if (fromStatus == TicketStatus.RESOLVED && toStatus == TicketStatus.ASSIGNED) {
+            // 重開不重算 SLA：保留 resolution_due_at，清空解決結果，待再次 Resolved 時重新判定
+            ticket.setResolvedAt(null);
+            ticket.setResolutionBreached(null);
+        }
     }
 
     /** 以歷程中最近一次轉為 Resolved 的時間起算；剛好到期仍可重開。 */

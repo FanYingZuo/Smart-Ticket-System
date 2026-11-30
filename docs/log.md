@@ -4,6 +4,54 @@
 
 ---
 
+## 2026-11-30（一）討論記錄 #10
+
+**本次完成（以 `/dispatch` 流程：implementer → tester → reviewer）：主流程第 1 週「兩個計時器（回應 / 解決）分開計算」**
+- 派工前與使用者定案 SLA 工作日曆，寫入 `architecture.md`（使用者同意，獨立 commit `9063db6`）：
+  - 1 工作天 = 540 工作分鐘。解決時限一律用工作時間（P1 240、P2 540、P3 2700），P3 回應用工作時間（540），P1、P2 回應用日曆時間（15、60 分鐘）
+  - 時區固定 Asia/Taipei，工作時段為週一至五 09:00–18:00，不扣午休
+  - 以設定檔維護休假日與補班日清單，不新增資料表或依賴，修改後須重啟。選這個做法是考量時程，日後可升級為資料庫假日表加管理 API
+  - 停表分鐘改用工作時間分鐘
+  - 逾期在事件發生時用當下的日曆判定，不比對 due time，讓颱風假這類事後補登的日期仍能生效。due time 只用於顯示
+- ticket-service 新增 `sla/` 套件，用 `java.time` 手刻 `WorkCalendar`，另有 `SlaPolicy`、`SlaCalculator`、`WorkCalendarProperties`、`SlaConfig`，以及 `config/BusinessTimeZone`
+- `TicketTransitionService` 在同一交易寫入 SLA 欄位：
+  - 首次 Open → Assigned 寫入 `responded_at` 並判定回應是否逾期
+  - 進入 Resolved 時，依已結束的停表紀錄重算 `paused_minutes`，寫入 `resolved_at` 並判定解決是否逾期
+  - 重開時清空 `resolved_at`、`resolution_breached`
+- 實作決定：
+  - 耗時用精確的 Duration 比較，剛好等於時限算達成
+  - `paused_minutes` 每段無條件捨去成整數分鐘後加總
+- Clock、Service、Entity 回呼取時間都明確使用 Asia/Taipei，不依賴 JVM 預設時區；`createdAt`、`changedAt` 截到微秒。`Ticket.onCreate` 改成只在 `createdAt` 為 null 時補值
+- `SlaCalculator.dueTimes` 提供給日後建單時呼叫，目前沒有接到端點
+- 審查結論通過，沒有必須修正的項目。依建議修正：
+  - 改寫 `pendingToResolved_writesResolutionFields`，不再把停表未實作時的逾期結果寫成正式預期
+  - Entity 時間截到微秒
+
+**驗證：**
+- JDK 21 執行 `mvn -q clean test`，結束碼 0：224 個測試（ticket-service 207、kb-service 17），0 失敗。pom 沒有設定覆蓋率工具
+- `docker compose up -d --build` 後，8081、8082 健康檢查回傳 `{"status":"UP"}`。容器預設時區是 UTC，程式用明確指定的時區
+- 成功的 SLA 寫入只在 H2 測過，沒有在真實 MySQL 上實測。審查推論 MySQL `datetime(6)` 和 H2 一樣是微秒精度，未驗證
+
+**留給下一個任務（Pending 停表）：**
+- 從 Pending 直接 Resolved 時，最後一段停表的 `exited_at` 還是 NULL，不會被扣除，`resolution_breached` 可能被誤判為逾期並寫入 DB。例如種子資料的工單 2 現在轉成 Resolved，就會發生
+- 驗收條件：在 Pending → Resolved、Pending → Assigned 的同一個交易內，先結束停表段，再重算 `paused_minutes`
+- 這段期間經 API 轉移產生的資料，以及 #9 之前不完整的資料，需要一併處理
+
+**審查發現但保留不修：**
+- 同一天同時是休假日與補班日，或補班日不是週末時，啟動會失敗。3.3 把補班日定義為「落在週末」，但沒寫設定矛盾時怎麼處理。選擇快速失敗，避免悄悄算錯，待使用者確認
+- 「轉派」還沒有獨立的操作，「轉派後 `responded_at` 不變」目前用 Pending → Assigned 與重開驗證。日後新增改負責人的操作時，要補測試
+- `Ticket.createdAt` 有 setter，日後做建單 API 時，request DTO 不可以綁定 `createdAt`
+- `EntityTimestampZoneTest` 會修改 JVM 全域預設時區，日後開平行測試時可能偶發失敗
+- 種子資料 `data.sql` 的 due time 是用舊算法寫的，例如工單 3 的回應到期時間。due time 只用於顯示，所以沒有改
+- `TicketResponse` 沒有列出 SLA 欄位，API 回應還看不到計時結果
+
+**未決事項：**
+- 休假日與補班日清單目前是空的。需要依人事行政總處公告，填入實際日期（如 2027 年行事曆），並由使用者確認（`architecture.md` 第 7 節）
+- P1 的 4 小時解決時限依 3.3 用工作時間計算：週五 17:00 開的 P1，到期時間是週一 12:00。若希望 P1 改用日曆時間，需要修改規格
+- 7 天自動關閉、本機 JDK 版本問題，維持 #9 的狀態
+
+---
+
 ## 2026-11-29（日）討論記錄 #9
 
 **本次完成（以 `/dispatch` 流程：implementer → tester → reviewer）：主流程第 1 週「五狀態機」與「非法轉移擋下，回傳明確錯誤碼」**
