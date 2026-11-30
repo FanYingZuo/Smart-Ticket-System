@@ -1,6 +1,8 @@
 package com.smartticket.ticket.exception;
 
 import com.smartticket.ticket.dto.ErrorResponse;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
@@ -22,6 +24,17 @@ public class ApiExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     ResponseEntity<ErrorResponse> handleBusiness(BusinessException ex) {
         return respond(ex.getErrorCode(), ex.getMessage(), null);
+    }
+
+    /**
+     * 併發衝突：樂觀鎖版本不符，或資料庫以鎖衝突、deadlock、鎖等待逾時呈現（architecture.md 9.3）。
+     * 例外穿出 Service 交易時本次寫入已回滾；不自動重試。
+     * 只列這兩類，不可放寬到 DataAccessException，否則約束違反等錯誤也會變成 409。
+     */
+    @ExceptionHandler({OptimisticLockingFailureException.class, PessimisticLockingFailureException.class})
+    ResponseEntity<ErrorResponse> handleConcurrentModification() {
+        return respond(ErrorCode.CONCURRENT_MODIFICATION,
+                "工單同時被其他操作更新，本次轉移未寫入，請重新讀取工單後再試", null);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

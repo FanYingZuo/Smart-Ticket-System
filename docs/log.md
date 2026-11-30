@@ -4,6 +4,39 @@
 
 ---
 
+## 2026-11-30（一）討論記錄 #12
+
+**本次完成（以 `/dispatch` 流程：implementer → tester → reviewer）：主流程第 1 週「狀態轉移加樂觀鎖（`@Version`）」**
+- `@Version` 欄位原本就存在，本次補上併發衝突的回應與測試
+- 派工前與使用者定案：併發衝突回 409 `CONCURRENT_MODIFICATION`，使用者同意寫入 `architecture.md` 9.3 與修訂紀錄
+- `ApiExceptionHandler` 只處理 `OptimisticLockingFailureException`、`PessimisticLockingFailureException`（含鎖逾時與 deadlock）；回應為固定訊息，不做自動重試。約束違反、停表資料錯誤等不受影響
+- 新增 `TicketTransitionConcurrencyTest`（在 H2 上固定交錯順序，比對工單、轉移歷程、停表歷程確認失敗方整筆回滾）、`ConcurrencyExceptionMappingTest`（以合成的 `SQLException` 驗證 MySQL 錯誤碼的例外對映）
+- 審查結論通過，沒有必須修正的項目。依建議修改註解（`transition` 的 Javadoc、併發測試的說明）
+
+**查明 #11 留下的問題：**
+- Pending → Resolved 一次轉移 `version` 加 2，其他合法轉移加 1；併發衝突可能在停表查詢觸發 auto flush 時就拋出，不影響衝突判定。以上只在 H2 驗證
+- implementer 在本機 MySQL 8.0.46 以 SQL 手動實測（用暫存庫 `zz_lock_probe`，測完已移除，未操作 `ticket_db`）：兩個交易都先插入有外鍵的子表、再更新父表時，一方得到 deadlock（1213）。因此正式環境的併發轉移可能以 deadlock 呈現，兩種情況都回 409
+
+**驗證：**
+- JDK 21 執行 `mvn -q clean test`，結束碼 0：278 個測試（ticket-service 261、kb-service 17），0 失敗。註解修改前，併發相關兩個測試類別另外重跑 3 次皆通過。pom 沒有設定覆蓋率工具
+- `docker compose up -d --build` 後，8081、8082 健康檢查回傳 `{"status":"UP"}`
+
+**尚未實測：**
+- 沒有透過本應用程式對真實 MySQL 做端到端併發測試。deadlock（1213）與鎖逾時（1205）在 Java 端的呈現、方法內 auto flush 時遇到鎖例外的路徑都未驗證
+- H2 的鎖逾時若發生在方法內 auto flush，implementer 回報會回 500（推測是 Hikari 把連線標記為 broken，rollback 失敗蓋掉原例外）。推測 MySQL 不會如此，未實測
+
+**審查發現但保留不修：**
+- 409 依賴 MySQL 預設的 REPEATABLE READ，專案沒有明確指定隔離層級。若改為 READ COMMITTED，部分併發情況會改丟停表不一致的 `IllegalStateException`（回 500，交易仍回滾，資料不會壞）。目前只寫在 Javadoc，沒有固定隔離層級；換資料庫環境前需處理
+- handler 是全域的，訊息寫「工單…本次轉移」。日後新增其他寫入端點（例如臨時停班）時，需限定範圍或改訊息
+- 發生併發衝突時 handler 不寫 log，事後較難追查；規格沒有要求
+- 併發測試中，部分由 Pending 轉出的案例，停表紀錄相等不一定證明「寫入後回滾」（依 flush 順序推斷）；同一交易回滾的整體結論不受影響
+
+**未決事項：**
+- 主流程第 1 週待辦已全部完成，`progress.md` 的「目前階段」標記需由使用者決定是否移到下一階段
+- `GET /api/tickets/{id}/pauses`、`/transitions` 的排程，以及休假日與補班日清單、P1 解決時限基準、7 天自動關閉、本機 JDK 版本問題，維持 #11 的狀態
+
+---
+
 ## 2026-11-30（一）討論記錄 #11
 
 **本次完成（以 `/dispatch` 流程：implementer → tester → reviewer）：主流程第 1 週「Pending 停表與進出歷程」**

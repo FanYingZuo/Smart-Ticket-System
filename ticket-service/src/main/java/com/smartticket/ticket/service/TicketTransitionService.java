@@ -37,6 +37,10 @@ public class TicketTransitionService {
 
     /**
      * 轉移工單狀態並寫入一筆歷程，進出 Pending 時另寫停表歷程，全部在同一個交易內。
+     * <p>
+     * 併發衝突回 409 依賴 REPEATABLE READ 隔離層級（MySQL 預設值，專案未另外指定）：
+     * 停表一致性檢查必須與讀出工單時看到同一份快照。若在 READ COMMITTED 下，檢查可能讀到
+     * 另一個交易剛 commit 的停表紀錄，改丟 {@link IllegalStateException}（回 500，交易仍回滾）。
      *
      * @param reason    轉移原因，可為 null
      * @param changedBy 操作者，由呼叫端決定
