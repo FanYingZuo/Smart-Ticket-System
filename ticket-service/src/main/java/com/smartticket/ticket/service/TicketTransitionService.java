@@ -1,6 +1,7 @@
 package com.smartticket.ticket.service;
 
 import com.smartticket.ticket.config.BusinessTimeZone;
+import com.smartticket.ticket.entity.PauseHistory;
 import com.smartticket.ticket.entity.StatusTransition;
 import com.smartticket.ticket.entity.Ticket;
 import com.smartticket.ticket.entity.TicketStatus;
@@ -18,6 +19,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 
 /** 工單狀態轉移。 */
 @Service
@@ -34,7 +36,7 @@ public class TicketTransitionService {
     private final Clock clock;
 
     /**
-     * 轉移工單狀態並寫入一筆歷程，兩者在同一個交易內。
+     * 轉移工單狀態並寫入一筆歷程，進出 Pending 時另寫停表歷程，全部在同一個交易內。
      *
      * @param reason    轉移原因，可為 null
      * @param changedBy 操作者，由呼叫端決定
@@ -59,6 +61,8 @@ public class TicketTransitionService {
         }
 
         ticket.setStatus(toStatus);
+        // 停表段必須在 SLA 判定之前寫入：進入 Resolved 時的重算要包含剛結束的這一段
+        applyPause(ticket, fromStatus, toStatus, reason, now);
         applySla(ticket, fromStatus, toStatus, now);
 
         StatusTransition history = new StatusTransition();
@@ -71,6 +75,44 @@ public class TicketTransitionService {
         statusTransitionRepository.save(history);
 
         return ticket;
+    }
+
+    /**
+     * 進出 Pending 時寫入停表歷程（architecture.md 3.3、8.1），與狀態變更、歷程寫入在同一個交易。
+     * <ul>
+     *   <li>進入 Pending：新增一筆未結束的紀錄；paused_minutes 不變。</li>
+     *   <li>離開 Pending：結束該筆紀錄（保留進入時的原因）。轉為 Assigned 時累加該段的工作時間分鐘；
+     *       轉為 Resolved 時由 {@link #applySla} 依全部紀錄重算。</li>
+     * </ul>
+     *
+     * @throws IllegalStateException 停表紀錄與工單狀態不一致
+     */
+    private void applyPause(Ticket ticket, TicketStatus fromStatus, TicketStatus toStatus, String reason,
+                            LocalDateTime now) {
+        if (fromStatus == TicketStatus.PENDING) {
+            PauseHistory pause = pauseHistoryRepository.findByTicketIdAndExitedAtIsNull(ticket.getId())
+                    // 資料錯誤：不補建紀錄，拒絕轉移
+                    .orElseThrow(() -> new IllegalStateException(
+                            "工單 " + ticket.getId() + " 為 PENDING，但沒有未結束的停表紀錄"));
+            pause.setExitedAt(now);
+            if (toStatus == TicketStatus.ASSIGNED) {
+                ticket.setPausedMinutes(
+                        ticket.getPausedMinutes() + slaCalculator.pausedWorkingMinutes(List.of(pause)));
+            }
+        } else if (toStatus == TicketStatus.PENDING || toStatus == TicketStatus.RESOLVED) {
+            if (pauseHistoryRepository.findByTicketIdAndExitedAtIsNull(ticket.getId()).isPresent()) {
+                // 資料錯誤：不在 Pending 的工單不應有未結束的停表紀錄
+                throw new IllegalStateException(
+                        "工單 " + ticket.getId() + " 為 " + fromStatus + "，卻有未結束的停表紀錄");
+            }
+            if (toStatus == TicketStatus.PENDING) {
+                PauseHistory pause = new PauseHistory();
+                pause.setTicket(ticket);
+                pause.setEnteredAt(now);
+                pause.setReason(reason);
+                pauseHistoryRepository.save(pause);
+            }
+        }
     }
 
     /**

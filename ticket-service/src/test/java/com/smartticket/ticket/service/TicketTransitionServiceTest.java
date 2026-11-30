@@ -1,12 +1,14 @@
 package com.smartticket.ticket.service;
 
 import com.smartticket.ticket.config.BusinessTimeZone;
+import com.smartticket.ticket.entity.PauseHistory;
 import com.smartticket.ticket.entity.Priority;
 import com.smartticket.ticket.entity.StatusTransition;
 import com.smartticket.ticket.entity.Ticket;
 import com.smartticket.ticket.entity.TicketStatus;
 import com.smartticket.ticket.exception.BusinessException;
 import com.smartticket.ticket.exception.ErrorCode;
+import com.smartticket.ticket.repository.PauseHistoryRepository;
 import com.smartticket.ticket.repository.StatusTransitionRepository;
 import com.smartticket.ticket.repository.TicketRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -62,6 +64,9 @@ class TicketTransitionServiceTest {
 
     @Autowired
     private StatusTransitionRepository statusTransitionRepository;
+
+    @Autowired
+    private PauseHistoryRepository pauseHistoryRepository;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -146,13 +151,15 @@ class TicketTransitionServiceTest {
     }
 
     /**
-     * 只有首次 Open → Assigned、進入 Resolved、重開這三種轉移會寫 SLA 欄位；
-     * 其餘轉移（進出 Pending、結案）不得更動任何 SLA 欄位，due time 也不在轉移時重算。
-     * 詳細的 SLA 判定見 TicketSlaTransitionTest。
+     * 只有首次 Open → Assigned、進入 Resolved、重開這三種轉移會寫回應與解決欄位；
+     * 其餘轉移（進出 Pending、結案）不得更動這些欄位，due time 也不在轉移時重算。
+     * paused_minutes 只有離開 Pending 時累加，進入 Pending 與結案不變。
+     * 詳細的 SLA 判定與停表歷程見 TicketSlaTransitionTest。
      */
-    @ParameterizedTest(name = "{0} -> {1}")
+    @ParameterizedTest(name = "{0} -> {1}，paused_minutes={2}")
     @MethodSource("transitionsWithoutSlaEvent")
-    void transitionsWithoutSlaEvent_leaveSlaFieldsUntouched(TicketStatus from, TicketStatus to) {
+    void transitionsWithoutSlaEvent_leaveSlaFieldsUntouched(TicketStatus from, TicketStatus to,
+                                                            long expectedPausedMinutes) {
         Long id = ticketIn(from);
         Ticket seeded = ticketRepository.findById(id).orElseThrow();
         seeded.setResponseDueAt(NOW.minusMinutes(5));
@@ -176,15 +183,16 @@ class TicketTransitionServiceTest {
         assertThat(after.getResponseBreached()).isEqualTo(before.getResponseBreached());
         assertThat(after.getResolvedAt()).isEqualTo(before.getResolvedAt());
         assertThat(after.getResolutionBreached()).isEqualTo(before.getResolutionBreached());
-        assertThat(after.getPausedMinutes()).isEqualTo(42L);
+        assertThat(after.getPausedMinutes()).isEqualTo(expectedPausedMinutes);
         assertThat(after.getCreatedAt()).isEqualTo(before.getCreatedAt());
     }
 
     static Stream<Arguments> transitionsWithoutSlaEvent() {
         return Stream.of(
-                Arguments.of(TicketStatus.ASSIGNED, TicketStatus.PENDING),
-                Arguments.of(TicketStatus.PENDING, TicketStatus.ASSIGNED),
-                Arguments.of(TicketStatus.RESOLVED, TicketStatus.CLOSED));
+                Arguments.of(TicketStatus.ASSIGNED, TicketStatus.PENDING, 42L),
+                // 原值 42 加上這段停表（NOW 為週五 17:30，停表從一小時前開始，全在工作時段內）
+                Arguments.of(TicketStatus.PENDING, TicketStatus.ASSIGNED, 102L),
+                Arguments.of(TicketStatus.RESOLVED, TicketStatus.CLOSED, 42L));
     }
 
     // ---- 重開期限 ----
@@ -355,7 +363,7 @@ class TicketTransitionServiceTest {
 
     // ---- 輔助方法 ----
 
-    /** 建立指定狀態的工單；RESOLVED 另補一筆仍在重開期限內的歷程。 */
+    /** 建立指定狀態的工單；RESOLVED 另補一筆仍在重開期限內的歷程，PENDING 另補一筆未結束的停表紀錄。 */
     private Long ticketIn(TicketStatus status) {
         Ticket ticket = new Ticket();
         ticket.setTitle("測試工單");
@@ -366,6 +374,12 @@ class TicketTransitionServiceTest {
         Long id = ticketRepository.save(ticket).getId();
         if (status == TicketStatus.RESOLVED) {
             addHistory(id, TicketStatus.ASSIGNED, TicketStatus.RESOLVED, NOW.minusHours(1));
+        }
+        if (status == TicketStatus.PENDING) {
+            PauseHistory pause = new PauseHistory();
+            pause.setTicket(ticketRepository.getReferenceById(id));
+            pause.setEnteredAt(NOW.minusHours(1));
+            pauseHistoryRepository.save(pause);
         }
         return id;
     }

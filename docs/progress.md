@@ -37,7 +37,7 @@
 - [x] 五狀態機（Open → Assigned → Pending → Resolved → Closed）
 - [x] 非法轉移擋下，回傳明確錯誤碼
 - [x] 兩個計時器（回應 / 解決）分開計算
-- [ ] Pending 停表與進出歷程
+- [x] Pending 停表與進出歷程
 - [ ] 狀態轉移加樂觀鎖（`@Version`）
 
 ### 第 2 週（11/23–11/29）：安全與異步

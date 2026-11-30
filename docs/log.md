@@ -4,6 +4,39 @@
 
 ---
 
+## 2026-11-30（一）討論記錄 #11
+
+**本次完成（以 `/dispatch` 流程：implementer → tester → reviewer）：主流程第 1 週「Pending 停表與進出歷程」**
+- `TicketTransitionService` 在狀態轉移的同一交易處理停表：
+  - 進入 Pending：新增一筆 `pause_histories`，`reason` 取轉移請求的值，`paused_minutes` 不變
+  - Pending → Assigned：寫入 `exited_at`，累加該段工作分鐘
+  - Pending → Resolved：先寫入 `exited_at`，再依全部停表紀錄重算 `paused_minutes`，最後判定是否逾期
+- 派工前與使用者定案：
+  - 停表資料不一致時拒絕轉移（丟 `IllegalStateException`、交易回滾），不補建資料、不新增錯誤碼。適用於 Pending 工單沒有未結束紀錄的情況；依同一原則，非 Pending 工單進入 Pending 或 Resolved 時已有未結束紀錄也拒絕
+  - `GET /api/tickets/{id}/pauses` 本次不做
+- 測試調整：移除 `resolution_ignoresPauseThatHasNotEnded`（它的情境現在屬於資料錯誤，改為驗證會被拒絕；「重算時忽略未結束段」仍由 `SlaCalculatorTest` 覆蓋）；`PENDING → ASSIGNED` 的 `paused_minutes` 預期值依新行為更新
+- 審查結論通過，沒有必須修正的項目
+
+**驗證：**
+- JDK 21 執行 `mvn -q clean test`，結束碼 0：243 個測試（ticket-service 226、kb-service 17），0 失敗。pom 沒有設定覆蓋率工具
+- `docker compose up -d --build` 後，8081、8082 健康檢查回傳 `{"status":"UP"}`
+- #10 提到的舊版不完整資料：唯讀查詢本機 MySQL 的 5 張工單，只有 Pending 中的工單 2 有一筆未結束紀錄，沒有不一致資料，不需處理。其他環境若有舊版 API 留下的這類資料，相關轉移會回 500，須人工修正資料
+- 停表寫入只在 H2 測過，沒有在真實 MySQL 上實測。資料錯誤回 500 是依現有例外處理推斷，沒有 HTTP 層測試
+
+**審查發現但保留不修：**
+- 同一工單有多筆未結束停表紀錄時，丟出的是 `IncorrectResultSizeDataAccessException`，一樣會拒絕並回滾
+- Open → Assigned、重開、Resolved → Closed 不檢查殘留的未結束紀錄；之後進入 Pending 或 Resolved 時仍會被擋下
+- 停表 `reason` 的 255 字上限只在 API 的 `TransitionRequest` 驗證，直接呼叫 Service 超長時由資料庫拒絕並回滾
+
+**留給下一個任務（樂觀鎖）：**
+- 審查推斷（未實測）：Pending → Resolved 查詢停表紀錄時會觸發 auto flush，`version` 可能加 2，併發衝突也可能在這個查詢點就拋出。需在 MySQL 上驗證
+
+**未決事項：**
+- `GET /api/tickets/{id}/pauses`、`/transitions`（`architecture.md` 9.1）在 `progress.md` 沒有對應待辦，需決定排入時程
+- 休假日與補班日清單、P1 解決時限基準、7 天自動關閉、本機 JDK 版本問題，維持 #10 的狀態
+
+---
+
 ## 2026-11-30（一）討論記錄 #10
 
 **本次完成（以 `/dispatch` 流程：implementer → tester → reviewer）：主流程第 1 週「兩個計時器（回應 / 解決）分開計算」**
