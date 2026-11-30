@@ -12,7 +12,7 @@
 
 | 服務 | 職責 | 資料邊界 |
 |---|---|---|
-| ticket-service | 工單生命週期、狀態機、SLA 計時、停表歷程 | 工單主表、狀態轉移歷程表、停表歷程表 |
+| ticket-service | 工單生命週期、狀態機、SLA 計時、停表歷程、臨時停班登記 | 工單主表、狀態轉移歷程表、停表歷程表、臨時停班表 |
 | kb-service | 知識庫文章與向量索引 | KB 文章表、Chroma 向量庫 |
 | ai-assist-service | 工單自動分類（Structured Output）、RAG 解法建議、Function Calling、Jev 分派決策 | 無獨立資料表，呼叫 ticket-service / kb-service API |
 | dashboard-service | CQRS 查詢端：SLA 達成率、工程師負載 | 自己的讀取模型（由事件同步） |
@@ -62,9 +62,13 @@
 **工作日曆：**
 - 時區固定為 Asia/Taipei；工單上的所有時間欄位以 Asia/Taipei 的當地時間儲存與判斷。
 - 工作時段為週一至五 09:00–18:00，每日 9 小時連續計算，不扣午休。
-- 在 ticket-service 的設定檔維護兩份日期清單：休假日（國定假日、颱風假等臨時停班，整天不計工作時間）與補班日（落在週末但照常上班，按 09:00–18:00 計算）。以公司是否停班為準，全系統共用一份，不分縣市。
-- 不新增資料表與外部依賴，日曆以 `java.time` 自行實作。修改清單後須重啟 ticket-service 才生效。
-- 臨時停班（如颱風假）常在建單之後才公告。為使補登的日期仍能生效，逾期與否在事件發生時（進入 Assigned、進入 Resolved）以當下的日曆重新計算，不直接比對建單時寫入的 due time；due time 僅作為預估到期時間顯示，日曆變更後不回頭更新。
+- 日曆資料分兩個來源，以公司是否停班為準，全系統共用一份，不分縣市：
+  - **年度行事曆（設定檔）**：在 ticket-service 的設定檔維護休假日（國定假日等事先公告的整天休假）與補班日（落在週末但照常上班，按 09:00–18:00 計算）兩份日期清單，每年依人事行政總處公告更新一次。修改後須重啟 ticket-service 才生效。
+  - **臨時停班（資料庫）**：颱風假等臨時公告的停班，由管理者透過 API 登記到 `work_closures` 表（見 8.1、9.1），不須重啟，登記後立即生效。可登記全天或部分時段（例如 13:00 起停班），以起訖時間表示。
+- 工作時間 = 週一至五 09:00–18:00 與補班日，扣除休假日，再扣除未取消的臨時停班時段。多筆臨時停班時段重疊時取聯集，不重複扣除。
+- 臨時停班只影響以工作時間計算的時限與停表分鐘；P1、P2 的回應時限按日曆時間，不受影響。
+- 日曆以 `java.time` 自行實作，不新增外部依賴。
+- 臨時停班常在建單之後才公告，也可能在事後補登。為使補登的時段仍能生效，逾期與否在事件發生時（進入 Assigned、進入 Resolved）以當下的日曆重新計算，不直接比對建單時寫入的 due time；due time 僅作為預估到期時間顯示，日曆變更後不回頭更新。已定案的結果不因之後的登記或取消而回溯修正。
 
 ### 3.4 分派方式：系統自動指派
 
@@ -153,7 +157,8 @@
 
 - **停表期間的 due time 不會跟著平移**：若只在工單上疊加 `pausedMinutes`，沒有獨立的停表歷程表，會無法回答「這張單到底停了幾次、各停多久」，稽核時說不清楚。必須有獨立的 Pending 歷程表，每次進出各一筆記錄。
 - **工作日曆的邊界情況**：週五下班前（例如 17:59）開的 P2 工單，解決時限是「1 個工作天」，必須從下一個工作時段起算，不能簡單地加 24 小時，否則會把週末算進去。依 3.1 的換算，週五當天計入 1 分鐘，剩下 539 分鐘從下週一 09:00 起算，到期時間為下週一 17:59。
-- **臨時停班晚於建單公告**：颱風假通常前一晚才公告，建單時寫入的 due time 是用舊日曆算的。若逾期判定直接比對 due time，補登的停班日不會生效；因此判定時須以當下的日曆重算（見 3.3 工作日曆）。已知限制：日曆清單須人工維護，漏登或晚於工單解決才補登的日期不會回溯修正已定案的結果。
+- **臨時停班晚於建單公告**：颱風假通常前一晚才公告，建單時寫入的 due time 是用舊日曆算的。若逾期判定直接比對 due time，補登的停班日不會生效；因此判定時須以當下的日曆重算（見 3.3 工作日曆）。已知限制：年度行事曆與臨時停班都須人工維護，漏登或晚於工單解決才補登的時段不會回溯修正已定案的結果。
+- **不採用「手動開關計時」**：曾考慮由人員每天上班時開啟、下班時關閉計時，但被考核的人可自行控制時鐘，忘記操作時預設行為也會錯誤，且無法事先算出到期時間。因此改為預設依日曆自動計時，只有例外（臨時停班）需要人工登記。
 - **重開工單（Resolved → Assigned，7 天內）是否重算 SLA**：已定案（2026-11-29）不重算，規則見 3.2。理由：問題沒解決，時鐘就不該停，也避免靠提早按 Resolved 提高達成率。已知限制：使用者較晚回報時，停在 Resolved 的時間仍算在 SLA 內；原本判定達成的工單可能在重開後變成逾期，日後 dashboard-service 的統計須能更新舊結果。
 
 ### 6.2 狀態機
@@ -178,7 +183,7 @@
 - [ ] Jev 的 API 金鑰取得與實際可用性，需要實測確認
 - [ ] 在工單資料上的分派準確率與延遲，需自行量測記錄
 - [ ] RabbitMQ 消費失敗處理策略（死信佇列 / 重試上限）尚未決定
-- [x] 工作日曆計算：已定案（2026-11-30）以 `java.time` 手刻，跳過週末，並以設定檔維護休假日與補班日清單（見 3.3）
+- [x] 工作日曆計算：已定案（2026-11-30）以 `java.time` 手刻，跳過週末；年度休假日與補班日以設定檔維護，臨時停班以 `work_closures` 表與管理 API 登記（見 3.3）
 - [x] 重開工單是否重算 SLA：已定案（2026-11-29）不重算，再次 Resolved 時重新判定（見 3.2、6.1）
 - [x] 停表分鐘（`paused_minutes`）：已定案（2026-11-30）以工作時間分鐘換算，與解決時限基準一致（見 3.3、8.1）
 - [ ] 休假日與補班日清單的實際日期（如 2027 年行事曆）須依人事行政總處公告填入，並由維護者確認
@@ -228,11 +233,22 @@ pause_histories                           -- 停表歷程
 ├── entered_at      DATETIME NOT NULL     -- 進入 Pending 的時間
 ├── exited_at       DATETIME NULL         -- NULL 表示目前仍在 Pending
 └── reason          VARCHAR(255)
+
+work_closures                             -- 臨時停班（颱風假等），見 3.3
+├── id              BIGINT PK AUTO_INCREMENT
+├── starts_at       DATETIME NOT NULL     -- 停班開始（Asia/Taipei）
+├── ends_at         DATETIME NOT NULL     -- 停班結束，須晚於 starts_at
+├── reason          VARCHAR(255) NOT NULL -- 例：颱風停班
+├── created_by      VARCHAR(255) NOT NULL -- 登記者
+├── created_at      DATETIME NOT NULL
+├── cancelled_by    VARCHAR(255) NULL     -- 取消者
+└── cancelled_at    DATETIME NULL         -- NULL 表示有效；誤登時改為取消，不刪除資料
 ```
 
 **關聯：**
 - `tickets` 1 ←→ N `status_transitions`（一張工單有多筆狀態轉移紀錄）
 - `tickets` 1 ←→ N `pause_histories`（一張工單可多次進出 Pending）
+- `work_closures` 與工單無外鍵關聯，是全系統共用的日曆資料
 
 **SLA 欄位說明：**
 - `paused_minutes` 是由 `pause_histories` 衍生的累計值，不是獨立輸入。每當一筆暫停紀錄寫入 `exited_at`（離開 Pending）時，在同一個交易中累加該段 `entered_at` 到 `exited_at` 之間的工作時間分鐘（見 3.3）。仍在 Pending（`exited_at` 為 NULL）的那一段尚未計入，因此 Pending 期間 `paused_minutes` 不變。例：週五 17:00 進入、下週一 10:00 離開，累加 120 分鐘。
@@ -269,6 +285,11 @@ articles
 | PUT | `/api/tickets/{id}/transition` | 狀態轉移（body 帶 toStatus、reason） |
 | GET | `/api/tickets/{id}/transitions` | 查詢該工單的狀態轉移歷程 |
 | GET | `/api/tickets/{id}/pauses` | 查詢該工單的停表歷程 |
+| POST | `/api/work-closures` | 登記臨時停班（body 帶 startsAt、endsAt、reason） |
+| GET | `/api/work-closures` | 查詢臨時停班（可依期間篩選，預設不含已取消） |
+| POST | `/api/work-closures/{id}/cancel` | 取消誤登的臨時停班（寫入取消者與時間，不刪除） |
+
+**臨時停班 API 的權限：** 只限管理者角色。Keycloak 整合前無法辨識呼叫者，`created_by`、`cancelled_by` 比照狀態轉移固定寫 `UNAUTHENTICATED`；因此排在 Keycloak 整合與角色權限之後實作。
 
 ### 9.2 kb-service（port 8082）
 
@@ -290,6 +311,8 @@ articles
 | 非法狀態轉移 | 409 | `INVALID_STATUS_TRANSITION` |
 | 超過重開期限 | 409 | `REOPEN_WINDOW_EXPIRED` |
 | 找不到工單 | 404 | `TICKET_NOT_FOUND` |
+| 找不到臨時停班紀錄 | 404 | `WORK_CLOSURE_NOT_FOUND` |
+| 臨時停班已取消，不可再取消 | 409 | `WORK_CLOSURE_ALREADY_CANCELLED` |
 | 請求內容不合法 | 400 | `VALIDATION_FAILED` |
 
 **操作者（過渡作法）：** Keycloak 整合前無法辨識呼叫者，經 API 的狀態轉移 `changed_by` 固定寫 `UNAUTHENTICATED`，request body 不提供操作者欄位；整合後改取 Token 內的身分。3.2「誰能轉出」的權限檢查也在 Keycloak 整合時實作。
@@ -307,3 +330,4 @@ articles
 | 2026-11-29 | 第三方登入定案為 GitHub 與 Google 兩者皆做；新增 4.2 Request ID 與日誌安全 |
 | 2026-11-29 | 重開 SLA 定案為不重算、再次 Resolved 時重新判定，並寫明 168 小時重開期限（3.2、6.1、第 7 節、8.1）；新增 9.3 錯誤回應與 `changed_by` 過渡作法 |
 | 2026-11-30 | 定案 SLA 工作日曆：1 工作天 = 540 工作分鐘、P1/P2 回應按日曆時間、Asia/Taipei、設定檔維護休假日與補班日；停表分鐘改以工作時間分鐘計算；逾期改為事件發生時以當下日曆判定，due time 僅供顯示（3.1、3.3、6.1、第 7 節、8.1） |
+| 2026-11-30 | 臨時停班改以資料庫登記：新增 `work_closures` 表與三個管理 API，支援部分時段停班、取消不刪除，限管理者；年度行事曆維持設定檔；記錄不採用手動開關計時的理由（第 2 節、3.3、6.1、第 7 節、8.1、9.1、9.3） |
