@@ -3,7 +3,7 @@ package com.smartticket.ticket.controller;
 import com.smartticket.ticket.dto.TicketResponse;
 import com.smartticket.ticket.dto.TransitionRequest;
 import com.smartticket.ticket.entity.TicketStatus;
-import com.smartticket.ticket.security.SecurityConfig;
+import com.smartticket.ticket.security.JwtTicketCaller;
 import com.smartticket.ticket.service.TicketTransitionService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -27,11 +27,11 @@ public class TicketController {
     public TicketResponse transition(
             @PathVariable("id") Long id, @Valid @RequestBody TransitionRequest request,
             @AuthenticationPrincipal Jwt jwt) {
-        return TicketResponse.from(transitionService.transition(
+        return TicketResponse.from(transitionService.transitionByUser(
                 id,
                 TicketStatus.valueOf(request.toStatus()),
                 request.reason(),
-                // 操作者取自 Token（architecture.md 9.3）；JwtDecoder 已保證此 claim 為非空白字串
-                jwt.getClaimAsString(SecurityConfig.USERNAME_CLAIM)));
+                // 呼叫者身分與操作者名稱都取自 Token（architecture.md 4.1、9.3）；權限由 Service 判斷
+                JwtTicketCaller.from(jwt)));
     }
 }

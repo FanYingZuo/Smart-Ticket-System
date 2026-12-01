@@ -71,9 +71,30 @@ ticket-service 與 kb-service 以 OAuth2 Resource Server 驗證 Keycloak 發出�
 
 - 除 `/actuator/health` 外，所有請求都要帶 `Authorization: Bearer <access token>`；沒帶或無效回 401（`{"code":"UNAUTHORIZED","message":...}`）。
 - ticket-service 以 Token 的 `preferred_username` 作為操作者，缺少此值的 Token 視為無效。
-- **角色權限尚未實作**：目前任何通過驗證的帳號都能呼叫現有 API。
+- ticket-service 的狀態轉移 API 依角色與工單關係檢查權限（見下方「角色權限」）。kb-service 目前沒有業務 API。
 - 服務啟動與健康檢查不需要 Keycloak。驗證金鑰在第一次收到 Token 時才向 Keycloak 取得；取不到時帶 Token 的請求回 500，並寫一筆 `ERROR` 紀錄。
 - 含分號、編碼換行等可疑字元的網址會被 Spring Security 以 400 拒絕。
+
+### 角色權限
+
+目前套用在 `PUT /api/tickets/{id}/transition`（完整對照表見 `docs/architecture.md` 4.1）。角色取自 access token 的 `realm_access.roles`。
+
+- **開單人**：Token 的 `sub` 等於工單的 `requester_id`，與角色無關。
+- **負責工程師**：具 `ENGINEER` 角色，且 Token 的 `engineer_id`（正整數）等於工單的 `assignee_id`。
+
+| 轉移 | 誰能執行 |
+|---|---|
+| `ASSIGNED`、`PENDING`、`RESOLVED` 之間（含重開） | 只有負責工程師 |
+| `RESOLVED` → `CLOSED` | 只有開單人（不限角色） |
+| `OPEN` → `ASSIGNED` | 系統動作，任何使用者經 API 呼叫都回 403 |
+
+依下列順序檢查，回應第一個不符合的結果（請求內容格式錯誤的 400 在這之前）：
+
+1. 找不到工單：404 `TICKET_NOT_FOUND`。
+2. 呼叫者不是開單人，也不是負責工程師：403 `FORBIDDEN`（訊息不透露工單狀態、開單人或負責人）。
+3. 轉移不合法：409 `INVALID_STATUS_TRANSITION`。
+4. 轉移合法但身分不符上表：403 `FORBIDDEN`。
+5. 其他檢查，例如超過重開期限回 409 `REOPEN_WINDOW_EXPIRED`。
 
 ### realm 設定
 
@@ -83,6 +104,7 @@ ticket-service 與 kb-service 以 OAuth2 Resource Server 驗證 Keycloak 發出�
 |---|---|
 | 角色 | `EMPLOYEE`、`ENGINEER`、`ADMIN`，每個帳號只給一個業務角色 |
 | 測試帳號 | `test-employee`、`test-engineer`、`test-admin`，密碼由 `.env` 的 `KEYCLOAK_TEST_*_PASSWORD` 代入 |
+| 測試帳號的使用者 ID | 固定值（即 Token 的 `sub`）：`test-employee` 為 `11111111-1111-4111-8111-111111111111`、`test-engineer` 為 `22222222-2222-4222-8222-222222222222`、`test-admin` 為 `33333333-3333-4333-8333-333333333333`。ticket-service 的 5 筆測試工單以 `test-employee` 為開單人 |
 | `smart-ticket-web` | 主要 client（public），只允許 Authorization Code + PKCE（S256）；redirect URI 為 `http://localhost:3000/callback` 與 `http://127.0.0.1:3000/callback`（目前尚無前端） |
 | `smart-ticket-dev-cli` | **僅限本機開發**的 public client，只允許以帳號密碼直接換 Token（direct access grants），不可用於對外環境 |
 | `engineer_id` | 使用者屬性，只有管理員能查看與修改，放在 access token 的 `engineer_id` claim（數值）；`test-engineer` 為 `1` |
@@ -90,9 +112,29 @@ ticket-service 與 kb-service 以 OAuth2 Resource Server 驗證 Keycloak 發出�
 
 Keycloak 的 8080 埠只綁定 `127.0.0.1`，只有本機能連（開發模式走 HTTP）；其他機器無法連到登入頁與管理主控台。兩服務經容器網路連線，不受影響。
 
-- realm 已存在時**整份略過匯入**：之後修改設定檔或 `.env` 的測試帳號密碼都不會生效，須在管理主控台修改。
+- realm 已存在時**整份略過匯入**：之後修改設定檔或 `.env` 的測試帳號密碼都不會生效，須在管理主控台修改，或依下方步驟重新匯入。
 - 新增工程師時，在管理主控台指派 `ENGINEER` 角色並填入 `engineer_id`（正整數）。Keycloak 只檢查格式，**不檢查是否重複**，須由管理員確保不重複。
 - Token 的 issuer 固定為 `http://localhost:8080/realms/smart-ticket`（`docker-compose.yml` 的 `KC_HOSTNAME`）。服務端可用環境變數覆寫：`KEYCLOAK_ISSUER_URI`（須與 Token 的 `iss` 完全相同）、`KEYCLOAK_JWK_SET_URI`（服務取得驗證金鑰的網址；compose 內走容器網路 `http://keycloak:8080/...`）。本機直接執行服務時，預設值即指向 `localhost:8080`。
+
+### 已匯入過 realm 的環境：重新匯入
+
+加入固定使用者 ID 之前匯入的 realm，測試帳號的 ID 是 Keycloak 隨機產生的，與測試工單的 `requester_id` 對不上（例如 `test-employee` 無法結案自己的測試工單）。`docker-compose.yml` 將 `./keycloak` 唯讀掛載到容器的匯入目錄，並以 `start-dev --import-realm` 啟動：每次啟動都會讀取設定檔，但只在 `smart-ticket` realm 不存在時匯入。因此要先刪除 realm。realm 資料存在 MySQL 的 `keycloak_db`，不需要刪除任何 Volume，也**不要**使用 `docker compose down -v`。
+
+> **注意：** 刪除 realm 會一併刪除其中**所有手動建立或修改的內容**，包括自行新增的帳號、角色指派、`engineer_id`、修改過的密碼、client 與第三方登入等設定，且無法復原。需要保留的內容請先自行記下，匯入後重新設定。先前建立、`requester_id` 指向舊帳號 ID 的工單，也不會自動改成新 ID。
+
+1. 確認 `.env` 內三個 `KEYCLOAK_TEST_*_PASSWORD` 已填好（重新匯入時套用目前的值）。
+2. 開啟管理主控台 http://localhost:8080/admin ，以 `admin` 登入。
+3. 在左上方的 realm 選單切換到 `smart-ticket`。**確認選到的不是 `master`。**
+4. 進入「Realm settings」，由右上角的「Action」選單選「Delete」並確認。
+5. 重建 Keycloak 容器以觸發匯入（同時讀入目前的 `.env`；只重建容器，不影響 Volume）：
+
+   ```bash
+   docker compose up -d --force-recreate keycloak
+   ```
+
+6. 等 `docker compose ps` 顯示 keycloak 為 `healthy` 後，重新取得 Token（舊 Token 不要再使用）。
+
+ticket-service 也需更新到含 `requester_id` 欄位的版本（`docker compose up -d --build`）。啟動時會自動新增欄位，並替測試工單（id 1–5）中尚無開單人的列補上 `test-employee` 的 ID。其他在加欄位前就存在的工單，`requester_id` 會是空字串，沒有任何帳號被視為開單人。
 
 ### 本機開發時取得 Token
 
@@ -105,13 +147,13 @@ $token = (Invoke-RestMethod -Method Post `
   -Body @{ grant_type = 'password'; client_id = 'smart-ticket-dev-cli'
            username = $cred.UserName; password = $cred.GetNetworkCredential().Password }).access_token
 
-# 呼叫 API（將 <工單 id> 換成實際的 id）
-Invoke-RestMethod -Method Put -Uri "http://localhost:8081/api/tickets/<工單 id>/transition" `
+# 呼叫 API：測試工單 1 為 ASSIGNED，負責工程師 ID 1 即 test-engineer
+Invoke-RestMethod -Method Put -Uri "http://localhost:8081/api/tickets/1/transition" `
   -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' `
-  -Body '{"toStatus":"ASSIGNED"}'
+  -Body '{"toStatus":"PENDING"}'
 ```
 
-上面的範例若用在 `OPEN` 的工單，就是 Open → Assigned。這依規格是系統動作（`docs/architecture.md` 4.1），任何使用者角色都不能經 API 執行；目前能成功只是因為角色權限尚未實作，該功能完成後經 API 呼叫會回 403。
+上面的範例只在工單 1 仍為 `ASSIGNED` 時成功；執行後工單進入 `PENDING`，可再以 `ASSIGNED` 轉回。各轉移需要的身分見「角色權限」。
 
 Token 有效期限很短（Keycloak 預設 5 分鐘），過期後重新取得。不要把 Token 貼到文件、issue 或 log。
 

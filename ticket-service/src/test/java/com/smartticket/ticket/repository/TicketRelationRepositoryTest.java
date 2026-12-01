@@ -31,6 +31,7 @@ class TicketRelationRepositoryTest {
         Ticket ticket = new Ticket();
         ticket.setTitle("測試工單");
         ticket.setPriority(Priority.P2);
+        ticket.setRequesterId("requester-under-test");
         ticket.setStatus(status);
         return ticket;
     }

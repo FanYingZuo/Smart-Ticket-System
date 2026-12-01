@@ -402,7 +402,7 @@ class TicketSlaTransitionTest {
         clock.set(at("2026-11-30T11:00"));
 
         // changed_by 超過欄位長度，讓歷程寫入失敗
-        assertThatThrownBy(() -> service.transition(id, to, null, "x".repeat(256)))
+        assertThatThrownBy(() -> service.transitionWithoutPermissionCheck(id, to, null, "x".repeat(256)))
                 .isInstanceOf(DataIntegrityViolationException.class);
 
         Ticket ticket = reload(id);
@@ -510,6 +510,7 @@ class TicketSlaTransitionTest {
         Ticket ticket = new Ticket();
         ticket.setTitle("SLA 測試工單");
         ticket.setPriority(priority);
+        ticket.setRequesterId("requester-under-test");
         ticket.setStatus(TicketStatus.OPEN);
         ticket.setCreatedAt(createdAt);
         Long id = ticketRepository.save(ticket).getId();
@@ -523,7 +524,7 @@ class TicketSlaTransitionTest {
 
     private void transitionAt(Long id, TicketStatus to, String at, String reason) {
         clock.set(at(at));
-        service.transition(id, to, reason, "engineer_a");
+        service.transitionWithoutPermissionCheck(id, to, reason, "engineer_a");
     }
 
     /** 直接改資料庫狀態，用來製造停表紀錄與狀態不一致的資料。 */

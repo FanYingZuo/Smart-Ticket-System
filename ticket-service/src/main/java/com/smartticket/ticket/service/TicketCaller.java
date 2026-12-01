@@ -1,0 +1,37 @@
+package com.smartticket.ticket.service;
+
+import com.smartticket.ticket.entity.Ticket;
+
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * 經 API 操作工單的使用者，內容全部來自 access token（architecture.md 4.1）。
+ * 系統動作不是使用者，不以本型別表示。
+ *
+ * @param userId     Token 的 sub；缺少時為 null，不是任何工單的開單人
+ * @param username   操作者名稱，寫入轉移歷程（architecture.md 9.3）
+ * @param roles      Token 內的角色
+ * @param engineerId Token 的 engineer_id；缺少或不是正整數時為 null
+ */
+public record TicketCaller(String userId, String username, Set<String> roles, Long engineerId) {
+
+    private static final String ENGINEER_ROLE = "ENGINEER";
+
+    public TicketCaller {
+        Objects.requireNonNull(username, "username");
+        roles = Set.copyOf(roles);
+    }
+
+    /** 開單人：sub 等於工單的 requester_id，與角色無關。 */
+    boolean isRequesterOf(Ticket ticket) {
+        return userId != null && userId.equals(ticket.getRequesterId());
+    }
+
+    /** 負責工程師：具 ENGINEER 角色，且 engineer_id 等於工單的 assignee_id。 */
+    boolean isAssignedEngineerOf(Ticket ticket) {
+        return roles.contains(ENGINEER_ROLE)
+                && engineerId != null
+                && engineerId.equals(ticket.getAssigneeId());
+    }
+}

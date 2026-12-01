@@ -53,7 +53,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(OutputCaptureExtension.class)
 class AuthenticationTest {
 
-    private static final String BODY = "{\"toStatus\":\"ASSIGNED\"}";
+    private static final String BODY = "{\"toStatus\":\"PENDING\"}";
 
     private final HttpClient client = HttpClient.newHttpClient();
 
@@ -79,7 +79,7 @@ class AuthenticationTest {
 
     @Test
     void missingToken_returns401AndLogsOneImportantWarning(CapturedOutput output) throws Exception {
-        Long id = openTicket();
+        Long id = assignedTicket();
 
         Exchange exchange = transition(output, id, null);
 
@@ -123,7 +123,7 @@ class AuthenticationTest {
     @MethodSource("invalidTokens")
     void invalidToken_returns401WithoutLeakingDetails(
             String description, Supplier<String> tokenSupplier, CapturedOutput output) throws Exception {
-        Long id = openTicket();
+        Long id = assignedTicket();
         String token = tokenSupplier.get();
 
         Exchange exchange = transition(output, id, "Bearer " + token);
@@ -139,7 +139,7 @@ class AuthenticationTest {
     @ValueSource(strings = {"Basic dXNlcjpGQUtFU0VDUkVU", "FAKESECRET"})
     void nonBearerAuthorization_isTreatedAsMissingToken(String authorization, CapturedOutput output)
             throws Exception {
-        Long id = openTicket();
+        Long id = assignedTicket();
 
         Exchange exchange = transition(output, id, authorization);
 
@@ -150,7 +150,7 @@ class AuthenticationTest {
 
     @Test
     void malformedBearerHeader_returns401(CapturedOutput output) throws Exception {
-        Long id = openTicket();
+        Long id = assignedTicket();
 
         Exchange exchange = transition(output, id, "Bearer FAKE SECRET");
 
@@ -192,7 +192,7 @@ class AuthenticationTest {
 
     @Test
     void validToken_recordsPreferredUsernameWithoutSession() throws Exception {
-        Long id = openTicket();
+        Long id = assignedTicket();
         String token = TestTokens.sign(TestTokens.claims().claim("preferred_username", "alice.chen").build());
 
         HttpResponse<String> response = client.send(
@@ -266,16 +266,18 @@ class AuthenticationTest {
                         .contains("PUT /api/tickets/" + ticketId + "/transition -> 401"));
     }
 
-    private Long openTicket() {
+    private Long assignedTicket() {
         Ticket ticket = new Ticket();
         ticket.setTitle("身分驗證測試工單");
         ticket.setPriority(Priority.P2);
-        ticket.setStatus(TicketStatus.OPEN);
+        ticket.setRequesterId(TestTokens.SUBJECT);
+        ticket.setAssigneeId(TestTokens.ENGINEER_ID);
+        ticket.setStatus(TicketStatus.ASSIGNED);
         return ticketRepository.save(ticket).getId();
     }
 
     private void assertUnchanged(Long id) {
-        assertThat(ticketRepository.findById(id).orElseThrow().getStatus()).isEqualTo(TicketStatus.OPEN);
+        assertThat(ticketRepository.findById(id).orElseThrow().getStatus()).isEqualTo(TicketStatus.ASSIGNED);
         assertThat(statusTransitionRepository.findByTicketIdOrderByChangedAtAsc(id)).isEmpty();
     }
 

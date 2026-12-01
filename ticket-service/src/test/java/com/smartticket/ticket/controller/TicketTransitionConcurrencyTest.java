@@ -7,6 +7,7 @@ import com.smartticket.ticket.entity.Ticket;
 import com.smartticket.ticket.entity.TicketStatus;
 import com.smartticket.ticket.repository.TicketRepository;
 import com.smartticket.ticket.service.TicketTransitionService;
+import com.smartticket.ticket.service.UncheckedTransitions;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.AfterEach;
@@ -137,10 +138,11 @@ class TicketTransitionConcurrencyTest {
         Long id = ticketIn(from);
         int historyCount = historyRows(id).size();
         Gate gate = updateGate.holdNextUpdate();
-        Future<Ticket> loser = executor.submit(() -> service.transition(id, loserTo, "敗方", "loser"));
+        Future<Ticket> loser = executor.submit(
+                () -> UncheckedTransitions.apply(service, id, loserTo, "敗方", "loser"));
         gate.awaitReached();
 
-        service.transition(id, winnerTo, "勝方", "winner");
+        UncheckedTransitions.apply(service, id, winnerTo, "勝方", "winner");
         Map<String, Object> ticketAfterWinner = ticketRow(id);
         List<Map<String, Object>> historyAfterWinner = historyRows(id);
         List<Map<String, Object>> pausesAfterWinner = pauseRows(id);
@@ -162,7 +164,7 @@ class TicketTransitionConcurrencyTest {
     @ParameterizedTest(name = "{0}：敗方 -> {1}，勝方 -> {2}")
     @CsvSource({
             // commit 時衝突
-            "OPEN, ASSIGNED, ASSIGNED",
+            "RESOLVED, CLOSED, ASSIGNED",
             // Service 方法內 auto flush 時衝突
             "PENDING, RESOLVED, ASSIGNED"})
     void concurrentApiRequest_loserGets409(TicketStatus from, TicketStatus loserTo,
@@ -192,7 +194,8 @@ class TicketTransitionConcurrencyTest {
      */
     @Test
     void apiRequestOnLockedRow_gets409AndRollsBack() throws Exception {
-        Long id = ticketIn(TicketStatus.OPEN);
+        // OPEN -> ASSIGNED 不能經 API 執行，改用同樣只更新工單並寫歷程的 RESOLVED -> CLOSED
+        Long id = ticketIn(TicketStatus.RESOLVED);
         Map<String, Object> ticketBefore = ticketRow(id);
         List<Map<String, Object>> historyBefore = historyRows(id);
         List<Map<String, Object>> pausesBefore = pauseRows(id);
@@ -204,7 +207,7 @@ class TicketTransitionConcurrencyTest {
                          blocker.prepareStatement("SELECT id FROM tickets WHERE id = ? FOR UPDATE")) {
                 lock.setLong(1, id);
                 lock.executeQuery();
-                response = client.send(request(id, TicketStatus.ASSIGNED), HttpResponse.BodyHandlers.ofString());
+                response = client.send(request(id, TicketStatus.CLOSED), HttpResponse.BodyHandlers.ofString());
             } finally {
                 blocker.rollback();
                 blocker.setAutoCommit(true);
@@ -234,7 +237,7 @@ class TicketTransitionConcurrencyTest {
         Long id = ticketIn(from);
         long before = versionOf(id);
 
-        Ticket result = service.transition(id, to, null, "engineer_a");
+        Ticket result = UncheckedTransitions.apply(service, id, to, null, "engineer_a");
 
         assertThat(versionOf(id)).isEqualTo(before + increment);
         assertThat(result.getVersion()).isEqualTo(versionOf(id));
@@ -269,6 +272,8 @@ class TicketTransitionConcurrencyTest {
         Ticket ticket = new Ticket();
         ticket.setTitle("併發測試工單");
         ticket.setPriority(Priority.P2);
+        ticket.setRequesterId(TestTokens.SUBJECT);
+        ticket.setAssigneeId(TestTokens.ENGINEER_ID);
         Long id = ticketRepository.save(ticket).getId();
         List<TicketStatus> path = switch (status) {
             case OPEN -> List.of();
@@ -277,7 +282,7 @@ class TicketTransitionConcurrencyTest {
             case RESOLVED -> List.of(TicketStatus.ASSIGNED, TicketStatus.RESOLVED);
             case CLOSED -> List.of(TicketStatus.ASSIGNED, TicketStatus.RESOLVED, TicketStatus.CLOSED);
         };
-        path.forEach(to -> service.transition(id, to, null, "seed"));
+        path.forEach(to -> UncheckedTransitions.apply(service, id, to, null, "seed"));
         return id;
     }
 

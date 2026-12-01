@@ -37,27 +37,62 @@ public class TicketTransitionService {
     private final Clock clock;
 
     /**
-     * 轉移工單狀態並寫入一筆歷程，進出 Pending 時另寫停表歷程，全部在同一個交易內。
-     * <p>
-     * 併發衝突回 409 依賴 REPEATABLE READ 隔離層級（MySQL 預設值，專案未另外指定）：
-     * 停表一致性檢查必須與讀出工單時看到同一份快照。若在 READ COMMITTED 下，檢查可能讀到
-     * 另一個交易剛 commit 的停表紀錄，改丟 {@link TicketDataInconsistencyException}（回 500，交易仍回滾）。
+     * 使用者經 API 轉移工單狀態：先檢查權限（architecture.md 4.1），操作者記錄呼叫者的名稱。
+     * 檢查順序：找不到工單、呼叫者與工單無關、非法轉移、身分不符，之後才是重開期限與資料一致性。
+     * 轉移內容與交易行為見 {@link #apply}。
+     *
+     * @param reason 轉移原因，可為 null
+     * @throws BusinessException 找不到工單、權限不足、非法轉移或超過重開期限
+     */
+    @Transactional
+    public Ticket transitionByUser(Long ticketId, TicketStatus toStatus, String reason, TicketCaller caller) {
+        Ticket ticket = findTicket(ticketId);
+        TicketTransitionPermission.requireRelated(ticket, caller);
+        requireLegalTransition(ticket.getStatus(), toStatus);
+        TicketTransitionPermission.requireAllowed(ticket, toStatus, caller);
+        return apply(ticket, toStatus, reason, caller.username());
+    }
+
+    /**
+     * 不檢查使用者權限的轉移，只供不代表任何使用者的系統動作使用（操作者記 SYSTEM，architecture.md 9.3）。
+     * 刻意維持 package-private，service 套件以外（包含 Controller）無法呼叫；使用者的操作一律走
+     * {@link #transitionByUser}。目前尚無系統動作呼叫本方法。
      *
      * @param reason    轉移原因，可為 null
      * @param changedBy 操作者，由呼叫端決定
      * @throws BusinessException 找不到工單、非法轉移或超過重開期限
      */
     @Transactional
-    public Ticket transition(Long ticketId, TicketStatus toStatus, String reason, String changedBy) {
-        Ticket ticket = ticketRepository.findById(ticketId)
+    Ticket transitionWithoutPermissionCheck(Long ticketId, TicketStatus toStatus, String reason,
+                                            String changedBy) {
+        Ticket ticket = findTicket(ticketId);
+        requireLegalTransition(ticket.getStatus(), toStatus);
+        return apply(ticket, toStatus, reason, changedBy);
+    }
+
+    private Ticket findTicket(Long ticketId) {
+        return ticketRepository.findById(ticketId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND,
                         "找不到工單 " + ticketId));
+    }
 
-        TicketStatus fromStatus = ticket.getStatus();
+    private static void requireLegalTransition(TicketStatus fromStatus, TicketStatus toStatus) {
         if (!TicketStateMachine.canTransition(fromStatus, toStatus)) {
             throw new BusinessException(ErrorCode.INVALID_STATUS_TRANSITION,
                     "不允許的狀態轉移：" + fromStatus + " -> " + toStatus);
         }
+    }
+
+    /**
+     * 轉移工單狀態並寫入一筆歷程，進出 Pending 時另寫停表歷程，全部在呼叫端的同一個交易內。
+     * <p>
+     * 併發衝突回 409 依賴 REPEATABLE READ 隔離層級（MySQL 預設值，專案未另外指定）：
+     * 停表一致性檢查必須與讀出工單時看到同一份快照。若在 READ COMMITTED 下，檢查可能讀到
+     * 另一個交易剛 commit 的停表紀錄，改丟 {@link TicketDataInconsistencyException}（回 500，交易仍回滾）。
+     */
+    private Ticket apply(Ticket ticket, TicketStatus toStatus, String reason, String changedBy) {
+        Long ticketId = ticket.getId();
+        TicketStatus fromStatus = ticket.getStatus();
 
         // 以 Asia/Taipei 當地時間取得，截到微秒，與資料庫可保存的精度一致，避免寫入時進位影響期限判斷
         LocalDateTime now = BusinessTimeZone.now(clock).truncatedTo(ChronoUnit.MICROS);

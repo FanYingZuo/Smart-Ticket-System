@@ -3,6 +3,11 @@ package com.smartticket.ticket.logging;
 import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.rolling.RollingFileAppender;
+import com.smartticket.ticket.entity.Priority;
+import com.smartticket.ticket.entity.Ticket;
+import com.smartticket.ticket.entity.TicketStatus;
+import com.smartticket.ticket.repository.TicketRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -55,6 +60,9 @@ class LogFileTest {
 
     @LocalServerPort
     private int port;
+
+    @Autowired
+    private TicketRepository ticketRepository;
 
     @Test
     void errorsAndAuthFailures_areWrittenToBothFiles() throws Exception {
@@ -126,6 +134,35 @@ class LogFileTest {
         // 舊檔與使用中檔案的額度合計等於總上限
         assertThat(policy.getSegmentSize()).isEqualTo(10 * MB);
         assertThat(policy.getArchiveSizeCap() + policy.getSegmentSize()).isEqualTo(capBytes);
+    }
+
+    /** 業務權限回的 403（經 @RestControllerAdvice，不是上面模擬的 filter）：兩層都寫入，且不含 Token。 */
+    @Test
+    void permissionForbiddenResponse_isWrittenToBothFilesWithoutToken() throws Exception {
+        Ticket ticket = new Ticket();
+        ticket.setTitle("權限 log 測試工單");
+        ticket.setPriority(Priority.P2);
+        ticket.setStatus(TicketStatus.ASSIGNED);
+        ticket.setRequesterId("someone-else");
+        Long ticketId = ticketRepository.save(ticket).getId();
+        String token = TestTokens.valid();
+        String path = "/api/tickets/" + ticketId + "/transition";
+        String id = UUID.randomUUID().toString();
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .timeout(Duration.ofSeconds(20))
+                .header("X-Request-Id", id)
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"toStatus\":\"PENDING\"}"))
+                .build();
+
+        assertThat(client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(403);
+
+        for (String file : new String[] {"general.log", "important.log"}) {
+            assertThat(await(() -> read(file), id))
+                    .contains(" WARN [" + id + "] ", "PUT " + path + " -> 403 FORBIDDEN：沒有權限操作此工單")
+                    .doesNotContain(token);
+        }
     }
 
     /** 實際驗證層回的 401（不是上面模擬的 filter）：兩層都寫入，且不含 Token。 */

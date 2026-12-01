@@ -20,7 +20,8 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
-import java.util.UUID;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 測試用的 Token：以執行時產生的金鑰簽章，並在本機提供對應的 JWKS，
@@ -30,6 +31,10 @@ public final class TestTokens {
 
     public static final String ISSUER = "http://keycloak.test/realms/smart-ticket";
     public static final String USERNAME = "test-engineer";
+    /** 預設 Token 的 sub；工單的 requester_id 設為此值時，預設 Token 即為開單人 */
+    public static final String SUBJECT = "aaaaaaaa-0000-4000-8000-000000000001";
+    /** 預設 Token 的 engineer_id；工單的 assignee_id 設為此值時，預設 Token 即為負責工程師 */
+    public static final long ENGINEER_ID = 1L;
     private static final String KEY_ID = "test-key";
 
     /** JWKS 公布的金鑰 */
@@ -53,16 +58,18 @@ public final class TestTokens {
         return "Bearer " + valid();
     }
 
-    /** 一組合法的 claims，測試可覆寫個別欄位（設為 null 即移除）。 */
+    /** 一組合法的 claims（ENGINEER），測試可覆寫個別欄位（設為 null 即移除）。 */
     public static JWTClaimsSet.Builder claims() {
         Instant now = Instant.now();
         return new JWTClaimsSet.Builder()
                 .issuer(ISSUER)
-                .subject(UUID.randomUUID().toString())
+                .subject(SUBJECT)
                 .issueTime(Date.from(now))
                 .expirationTime(Date.from(now.plusSeconds(600)))
                 .claim("typ", "Bearer")
-                .claim("preferred_username", USERNAME);
+                .claim("preferred_username", USERNAME)
+                .claim("realm_access", Map.of("roles", List.of("ENGINEER")))
+                .claim("engineer_id", ENGINEER_ID);
     }
 
     public static String sign(JWTClaimsSet claims) {

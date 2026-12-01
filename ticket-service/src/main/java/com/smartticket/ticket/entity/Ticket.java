@@ -44,6 +44,10 @@ public class Ticket {
 
     private Long assigneeId;
 
+    // 開單人：Keycloak 使用者 ID，即 Token 的 sub（architecture.md 8.1）；建單後不變
+    @Column(nullable = false, updatable = false, length = 36)
+    private String requesterId;
+
     private LocalDateTime responseDueAt;
 
     private LocalDateTime resolutionDueAt;

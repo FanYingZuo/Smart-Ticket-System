@@ -99,6 +99,7 @@
   ],
   "users": [
     {
+      "id": "11111111-1111-4111-8111-111111111111",
       "username": "test-employee",
       "enabled": true,
       "email": "test-employee@example.com",
@@ -111,6 +112,7 @@
       "realmRoles": ["default-roles-smart-ticket", "EMPLOYEE"]
     },
     {
+      "id": "22222222-2222-4222-8222-222222222222",
       "username": "test-engineer",
       "enabled": true,
       "email": "test-engineer@example.com",
@@ -126,6 +128,7 @@
       "realmRoles": ["default-roles-smart-ticket", "ENGINEER"]
     },
     {
+      "id": "33333333-3333-4333-8333-333333333333",
       "username": "test-admin",
       "enabled": true,
       "email": "test-admin@example.com",

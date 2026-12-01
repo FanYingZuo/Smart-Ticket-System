@@ -70,7 +70,7 @@ class TicketTransitionApiTest {
 
     @Test
     void success_returnsTicketDtoAndRecordsPreferredUsername() throws Exception {
-        Long id = ticketIn(TicketStatus.OPEN);
+        Long id = ticketIn(TicketStatus.ASSIGNED);
         // 將轉移前的 updated_at 固定在過去，比較結果不受時鐘解析度影響。
         // 必須用 JDBC 寫入，經由 Entity 儲存會被 @PreUpdate 覆寫
         LocalDateTime previousUpdatedAt = LocalDateTime.of(2020, 1, 1, 0, 0);
@@ -79,7 +79,7 @@ class TicketTransitionApiTest {
 
         // 呼叫端自帶的操作者欄位不得生效
         HttpResponse<String> response = put(id,
-                "{\"toStatus\":\"ASSIGNED\",\"reason\":\"手動指派\",\"changedBy\":\"someone\"}");
+                "{\"toStatus\":\"PENDING\",\"reason\":\"等待回覆\",\"changedBy\":\"someone\"}");
 
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.headers().allValues(REQUEST_ID_HEADER)).containsExactly("api-test-1");
@@ -89,26 +89,26 @@ class TicketTransitionApiTest {
         // 資料庫只保存到微秒（寫入時進位），回應可能帶更高精度，因此容許 1 微秒誤差
         assertThat(responseUpdatedAt).isCloseTo(updatedAtOf(id), within(1, ChronoUnit.MICROS));
         assertThat(body.get("id").asLong()).isEqualTo(id);
-        assertThat(body.get("status").asText()).isEqualTo("ASSIGNED");
+        assertThat(body.get("status").asText()).isEqualTo("PENDING");
         assertThat(body.get("title").asText()).isEqualTo("測試工單");
         assertThat(body.has("version")).isFalse();
         assertThat(body.has("statusTransitions")).isFalse();
         assertThat(body.has("pauseHistories")).isFalse();
         assertThat(histories(id)).singleElement().satisfies(history -> {
-            assertThat(history.getFromStatus()).isEqualTo(TicketStatus.OPEN);
-            assertThat(history.getToStatus()).isEqualTo(TicketStatus.ASSIGNED);
+            assertThat(history.getFromStatus()).isEqualTo(TicketStatus.ASSIGNED);
+            assertThat(history.getToStatus()).isEqualTo(TicketStatus.PENDING);
             assertThat(history.getChangedBy()).isEqualTo(TestTokens.USERNAME);
-            assertThat(history.getReason()).isEqualTo("手動指派");
+            assertThat(history.getReason()).isEqualTo("等待回覆");
             assertThat(history.getChangedAt()).isNotNull();
         });
     }
 
     @Test
     void reasonOfExactly255Characters_isAccepted() throws Exception {
-        Long id = ticketIn(TicketStatus.OPEN);
+        Long id = ticketIn(TicketStatus.ASSIGNED);
 
         HttpResponse<String> response = put(id,
-                "{\"toStatus\":\"ASSIGNED\",\"reason\":\"" + "字".repeat(255) + "\"}");
+                "{\"toStatus\":\"PENDING\",\"reason\":\"" + "字".repeat(255) + "\"}");
 
         assertThat(response.statusCode()).isEqualTo(200);
     }
@@ -248,6 +248,8 @@ class TicketTransitionApiTest {
         Ticket ticket = new Ticket();
         ticket.setTitle("測試工單");
         ticket.setPriority(Priority.P2);
+        ticket.setRequesterId(TestTokens.SUBJECT);
+        ticket.setAssigneeId(TestTokens.ENGINEER_ID);
         ticket.setStatus(status);
         return ticketRepository.save(ticket).getId();
     }

@@ -107,7 +107,7 @@ class TicketTransitionServiceTest {
         Long id = ticketIn(from);
         List<StatusTransition> before = histories(id);
 
-        Ticket result = service.transition(id, to, "處理原因", "engineer_a");
+        Ticket result = service.transitionWithoutPermissionCheck(id, to, "處理原因", "engineer_a");
 
         assertThat(result.getStatus()).isEqualTo(to);
         assertThat(statusOf(id)).isEqualTo(to);
@@ -138,7 +138,7 @@ class TicketTransitionServiceTest {
     void reasonIsOptional() {
         Long id = ticketIn(TicketStatus.OPEN);
 
-        service.transition(id, TicketStatus.ASSIGNED, null, "SYSTEM");
+        service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "SYSTEM");
 
         assertThat(histories(id)).singleElement()
                 .satisfies(history -> assertThat(history.getReason()).isNull());
@@ -172,7 +172,7 @@ class TicketTransitionServiceTest {
         ticketRepository.save(seeded);
         Ticket before = ticketRepository.findById(id).orElseThrow();
 
-        service.transition(id, to, null, "engineer_a");
+        service.transitionWithoutPermissionCheck(id, to, null, "engineer_a");
 
         Ticket after = ticketRepository.findById(id).orElseThrow();
         assertThat(after.getStatus()).isEqualTo(to);
@@ -202,7 +202,7 @@ class TicketTransitionServiceTest {
         Long id = resolvedThroughService();
         clock.set(NOW.plusHours(168));
 
-        service.transition(id, TicketStatus.ASSIGNED, "問題復發", "engineer_a");
+        service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, "問題復發", "engineer_a");
 
         assertThat(statusOf(id)).isEqualTo(TicketStatus.ASSIGNED);
     }
@@ -226,7 +226,7 @@ class TicketTransitionServiceTest {
         Long id = resolvedThroughService();
         clock.set(NOW.plusHours(168).plusNanos(900));
 
-        service.transition(id, TicketStatus.ASSIGNED, null, "engineer_a");
+        service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "engineer_a");
 
         assertThat(statusOf(id)).isEqualTo(TicketStatus.ASSIGNED);
     }
@@ -236,7 +236,7 @@ class TicketTransitionServiceTest {
         Long id = resolvedThroughService();
         clock.set(NOW.plusDays(30));
 
-        service.transition(id, TicketStatus.CLOSED, null, "SYSTEM");
+        service.transitionWithoutPermissionCheck(id, TicketStatus.CLOSED, null, "SYSTEM");
 
         assertThat(statusOf(id)).isEqualTo(TicketStatus.CLOSED);
     }
@@ -251,7 +251,7 @@ class TicketTransitionServiceTest {
         setStatus(id, TicketStatus.RESOLVED);
         clock.set(latest.plusHours(168));
 
-        service.transition(id, TicketStatus.ASSIGNED, null, "engineer_a");
+        service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "engineer_a");
 
         assertThat(statusOf(id)).isEqualTo(TicketStatus.ASSIGNED);
     }
@@ -260,13 +260,13 @@ class TicketTransitionServiceTest {
     void reopen_windowRestartsAfterResolvingAgain() {
         Long id = resolvedThroughService();
         clock.set(NOW.plusHours(100));
-        service.transition(id, TicketStatus.ASSIGNED, null, "engineer_a");
-        service.transition(id, TicketStatus.RESOLVED, null, "engineer_a");
+        service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "engineer_a");
+        service.transitionWithoutPermissionCheck(id, TicketStatus.RESOLVED, null, "engineer_a");
 
         // 距第一次 Resolved 已 268 小時，距最近一次剛好 168 小時
         clock.set(NOW.plusHours(268));
-        service.transition(id, TicketStatus.ASSIGNED, null, "engineer_a");
-        service.transition(id, TicketStatus.RESOLVED, null, "engineer_a");
+        service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "engineer_a");
+        service.transitionWithoutPermissionCheck(id, TicketStatus.RESOLVED, null, "engineer_a");
 
         clock.set(NOW.plusHours(268 + 168).plusSeconds(1));
         assertRejected(id, TicketStatus.ASSIGNED, ErrorCode.REOPEN_WINDOW_EXPIRED);
@@ -301,7 +301,7 @@ class TicketTransitionServiceTest {
         Long id = ticketIn(TicketStatus.ASSIGNED);
         setStatus(id, TicketStatus.RESOLVED);
 
-        assertThatThrownBy(() -> service.transition(id, TicketStatus.ASSIGNED, null, "engineer_a"))
+        assertThatThrownBy(() -> service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "engineer_a"))
                 .isInstanceOf(IllegalStateException.class);
 
         assertThat(statusOf(id)).isEqualTo(TicketStatus.RESOLVED);
@@ -315,7 +315,7 @@ class TicketTransitionServiceTest {
         Long id = ticketIn(TicketStatus.OPEN);
 
         // changed_by 超過欄位長度，讓歷程寫入失敗
-        assertThatThrownBy(() -> service.transition(id, TicketStatus.ASSIGNED, null, "x".repeat(256)))
+        assertThatThrownBy(() -> service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "x".repeat(256)))
                 .isInstanceOf(DataIntegrityViolationException.class);
 
         assertThat(statusOf(id)).isEqualTo(TicketStatus.OPEN);
@@ -334,7 +334,7 @@ class TicketTransitionServiceTest {
         seeded.setPausedMinutes(7L);
         ticketRepository.save(seeded);
 
-        assertThatThrownBy(() -> service.transition(id, TicketStatus.RESOLVED, null, "x".repeat(256)))
+        assertThatThrownBy(() -> service.transitionWithoutPermissionCheck(id, TicketStatus.RESOLVED, null, "x".repeat(256)))
                 .isInstanceOf(DataIntegrityViolationException.class);
 
         Ticket reloaded = ticketRepository.findById(id).orElseThrow();
@@ -351,7 +351,7 @@ class TicketTransitionServiceTest {
         jdbcTemplate.execute(
                 "ALTER TABLE tickets ADD CONSTRAINT test_reject_assigned CHECK (status <> 'ASSIGNED')");
         try {
-            assertThatThrownBy(() -> service.transition(id, TicketStatus.ASSIGNED, null, "SYSTEM"))
+            assertThatThrownBy(() -> service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "SYSTEM"))
                     .isInstanceOf(RuntimeException.class);
         } finally {
             jdbcTemplate.execute("ALTER TABLE tickets DROP CONSTRAINT test_reject_assigned");
@@ -368,6 +368,7 @@ class TicketTransitionServiceTest {
         Ticket ticket = new Ticket();
         ticket.setTitle("測試工單");
         ticket.setPriority(Priority.P2);
+        ticket.setRequesterId("requester-under-test");
         ticket.setStatus(status);
         // 建單時間對齊測試時鐘，避免 SLA 判定以真實時間為起點
         ticket.setCreatedAt(NOW.minusHours(2));
@@ -387,7 +388,7 @@ class TicketTransitionServiceTest {
     /** 經由 Service 走到 RESOLVED，Resolved 時間為目前的測試時鐘。 */
     private Long resolvedThroughService() {
         Long id = ticketIn(TicketStatus.ASSIGNED);
-        service.transition(id, TicketStatus.RESOLVED, null, "engineer_a");
+        service.transitionWithoutPermissionCheck(id, TicketStatus.RESOLVED, null, "engineer_a");
         return id;
     }
 
@@ -409,7 +410,7 @@ class TicketTransitionServiceTest {
 
     private void assertRejected(Long id, TicketStatus to, ErrorCode expected) {
         BusinessException ex = catchThrowableOfType(
-                () -> service.transition(id, to, null, "engineer_a"), BusinessException.class);
+                () -> service.transitionWithoutPermissionCheck(id, to, null, "engineer_a"), BusinessException.class);
         assertThat(ex).isNotNull();
         assertThat(ex.getErrorCode()).isEqualTo(expected);
     }

@@ -191,9 +191,22 @@ class ErrorLogTest {
                 + "/transition -> 409 INVALID_STATUS_TRANSITION：不允許的狀態轉移：CLOSED -> ASSIGNED");
     }
 
+    /** 經 @RestControllerAdvice 回應的 403（業務權限），同樣只寫一行並帶錯誤碼。 */
+    @Test
+    void permissionDenied_logsCodeAndOwnMessageOnce(CapturedOutput output) throws Exception {
+        Long id = ticketIn(TicketStatus.OPEN);
+
+        Result result = send(output, "PUT", "/api/tickets/" + id + "/transition", JSON,
+                "{\"toStatus\":\"ASSIGNED\",\"reason\":\"" + SECRET + "\"}");
+
+        assertThat(result.status()).isEqualTo(403);
+        assertSingleRecord(result, "WARN", "PUT /api/tickets/" + id
+                + "/transition -> 403 FORBIDDEN：OPEN -> ASSIGNED 是系統動作，不能經 API 執行");
+    }
+
     @Test
     void lockConflict_keepsSqlCodesWithoutSqlText(CapturedOutput output) throws Exception {
-        Long id = ticketIn(TicketStatus.OPEN);
+        Long id = ticketIn(TicketStatus.RESOLVED);
 
         Result result;
         try (Connection blocker = dataSource.getConnection()) {
@@ -203,7 +216,7 @@ class ErrorLogTest {
                 lock.setLong(1, id);
                 lock.executeQuery();
                 result = send(output, "PUT", "/api/tickets/" + id + "/transition", JSON,
-                        "{\"toStatus\":\"ASSIGNED\"}");
+                        "{\"toStatus\":\"CLOSED\"}");
             } finally {
                 blocker.rollback();
                 blocker.setAutoCommit(true);
@@ -520,6 +533,8 @@ class ErrorLogTest {
         Ticket ticket = new Ticket();
         ticket.setTitle("錯誤紀錄測試工單");
         ticket.setPriority(Priority.P2);
+        ticket.setRequesterId(TestTokens.SUBJECT);
+        ticket.setAssigneeId(TestTokens.ENGINEER_ID);
         ticket.setStatus(status);
         Long id = ticketRepository.save(ticket).getId();
         jdbcTemplate.update("DELETE FROM pause_histories WHERE ticket_id = ?", id);
@@ -607,6 +622,8 @@ class ErrorLogTest {
             Ticket ticket = new Ticket();
             ticket.setTitle(SECRET.repeat(30));
             ticket.setPriority(Priority.P2);
+            ticket.setRequesterId(TestTokens.SUBJECT);
+            ticket.setAssigneeId(TestTokens.ENGINEER_ID);
             ticketRepository.saveAndFlush(ticket);
             return ResponseEntity.ok().build();
         }

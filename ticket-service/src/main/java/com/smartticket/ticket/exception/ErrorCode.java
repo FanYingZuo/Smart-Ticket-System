@@ -9,6 +9,7 @@ public enum ErrorCode {
     REOPEN_WINDOW_EXPIRED(HttpStatus.CONFLICT),
     CONCURRENT_MODIFICATION(HttpStatus.CONFLICT),
     TICKET_NOT_FOUND(HttpStatus.NOT_FOUND),
+    FORBIDDEN(HttpStatus.FORBIDDEN),
     VALIDATION_FAILED(HttpStatus.BAD_REQUEST);
 
     private final HttpStatus httpStatus;
