@@ -21,6 +21,8 @@ services:
       start_period: 60s
 
   ticket-service:
+    # 固定映像檔名稱：scripts/find-log.ps1 用它啟動唯讀的臨時容器讀取 log Volume
+    image: smart-ticket/ticket-service:local
     build:
       context: .
       dockerfile: ticket-service/Dockerfile
@@ -30,6 +32,13 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/ticket_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Taipei
       SPRING_DATASOURCE_USERNAME: app
       SPRING_DATASOURCE_PASSWORD: "${DB_APP_PASSWORD:?請在 .env 設定 DB_APP_PASSWORD，不可為空}"
+      # log 根目錄；服務固定寫在其下以服務名為名的子目錄（例如 /var/log/smart-ticket/ticket-service）
+      LOG_DIR: /var/log/smart-ticket
+      # 各層大小上限（每個服務各自計算）；保留天數固定，見 README「日誌」
+      LOG_GENERAL_MAX_SIZE: "${LOG_GENERAL_MAX_SIZE:-500MB}"
+      LOG_IMPORTANT_MAX_SIZE: "${LOG_IMPORTANT_MAX_SIZE:-200MB}"
+    volumes:
+      - ticket-logs:/var/log/smart-ticket
     depends_on:
       mysql:
         condition: service_healthy
@@ -41,6 +50,7 @@ services:
       start_period: 40s
 
   kb-service:
+    image: smart-ticket/kb-service:local
     build:
       context: .
       dockerfile: kb-service/Dockerfile
@@ -50,6 +60,11 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/kb_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Taipei
       SPRING_DATASOURCE_USERNAME: app
       SPRING_DATASOURCE_PASSWORD: "${DB_APP_PASSWORD:?請在 .env 設定 DB_APP_PASSWORD，不可為空}"
+      LOG_DIR: /var/log/smart-ticket
+      LOG_GENERAL_MAX_SIZE: "${LOG_GENERAL_MAX_SIZE:-500MB}"
+      LOG_IMPORTANT_MAX_SIZE: "${LOG_IMPORTANT_MAX_SIZE:-200MB}"
+    volumes:
+      - kb-logs:/var/log/smart-ticket
     depends_on:
       mysql:
         condition: service_healthy
@@ -133,3 +148,8 @@ volumes:
   mysql-data:
   rabbitmq-data:
   chroma-data:
+  # 固定 Volume 名稱（不隨專案目錄名稱改變），查詢腳本依此名稱讀取
+  ticket-logs:
+    name: smart-ticket-ticket-logs
+  kb-logs:
+    name: smart-ticket-kb-logs

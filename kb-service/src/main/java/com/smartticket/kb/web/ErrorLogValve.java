@@ -1,5 +1,6 @@
 package com.smartticket.kb.web;
 
+import com.smartticket.kb.logging.LogMarkers;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.ServletException;
 import org.apache.catalina.AccessLog;
@@ -94,6 +95,11 @@ public class ErrorLogValve extends ValveBase implements AccessLog {
             line.append(' ').append(SanitizedStackTrace.sqlCodes(sql));
         }
 
+        if (status == 401 || status == 403) {
+            // 身分驗證與權限的紀錄屬重要層，以 marker 標示（architecture.md 4.2）
+            ERROR_LOG.warn(LogMarkers.IMPORTANT, "{}", line);
+            return;
+        }
         if (status >= 400 && status < 500) {
             ERROR_LOG.warn("{}", line);
             return;

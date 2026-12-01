@@ -1,6 +1,16 @@
 # log 格式設定獨立放在 classpath:/config/：
 # src/test/resources/application.yml 會整份覆蓋 classpath:/application.yml，
 # 放在這裡可讓測試與正式環境使用同一份 log 格式。
+app:
+  log:
+    # log 檔分層保存（architecture.md 4.2，規則見 logback-spring.xml）。
+    # 容器內由 docker-compose.yml 指到掛載 Volume 的目錄；本機直接執行時寫到系統暫存目錄，不寫進專案。
+    # 這是根目錄，檔案固定寫在其下的 kb-service 子目錄。LOG_DIR 未設定或空白時用系統暫存目錄下的 smart-ticket-logs
+    dir: ${LOG_DIR:}
+    # 各層總大小上限（含使用中的檔案），格式如 500MB、1GB；保留天數固定為一般 30 天、重要 180 天
+    general-max-size: ${LOG_GENERAL_MAX_SIZE:500MB}
+    important-max-size: ${LOG_IMPORTANT_MAX_SIZE:200MB}
+
 logging:
   pattern:
     # 每筆 log 在層級後面印出 request id（請求以外的 log 顯示 []）

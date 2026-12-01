@@ -4,6 +4,32 @@
 
 ---
 
+## 2026-12-01（二）討論記錄 #17
+
+**本次完成（/dispatch）：log 分層保存與查詢（ticket-service、kb-service）**
+- 以 Logback 寫兩層檔案：一般（所有 log，30 天，預設 500 MB）、重要（`ERROR` 與 401、403，180 天，預設 200 MB）；401、403 以 SLF4J Marker 判斷，不比對訊息文字
+- 兩服務各掛一個 log Volume，並固定寫到以服務名命名的子目錄；`LOG_DIR` 空白視同未設定
+- 清理器與 rolling policy 為自訂（大小上限含使用中的檔案、每次掃描全部舊檔）；啟動、輪替與每小時清理，閒置服務的使用中檔案過期也會清除
+- 新增查詢指令 `scripts/find-log.ps1`，用法寫入 README
+- 審查兩輪，皆無必須修；建議項目已修正。最後一次小修（空白 `LOG_DIR` 測試與 README 一句話）沒有再審查
+- 以 JDK 21 執行 `mvn -q clean test` 通過：ticket-service 318 項、kb-service 62 項
+- Docker 實測（第二輪修正後）：寫檔、查詢、重建容器後仍查得到、服務停止時可查。收尾時兩服務健康檢查皆 `UP`
+
+**已知限制，保留：**
+- 清理以整個檔案為單位：紀錄可能比保留天數多留不到一天，過期的使用中檔案最多多留約一小時；超過大小上限時一次刪除最舊的整個檔案，總量可能短暫超出上限；服務停止期間不清理
+- 清除過期使用中檔案後若重新開檔失敗，該層要重啟服務才恢復寫檔（console 不受影響）；發生條件罕見，不處理
+- 自訂 rolling policy 與清除邏輯依賴 Logback 1.5.11 的內部行為（`lengthCounter`、`streamWriteLock`、`openFile`、特定警告訊息），升級 Spring Boot 或 Logback 時須重看
+- 查詢指令只查 Docker Volume，需要 Docker 執行中且服務映像檔存在
+
+**未決事項：**
+- 重要層在 Docker 內尚未實測（目前沒有驗證層，無法從外部觸發 401、403 或 500），只有 JVM 測試驗證；Keycloak 整合時用實際的 401 驗一次
+- `.env.example` 未讀取也未修改（權限設定禁止讀取）：大小上限的兩個選填變數 `LOG_GENERAL_MAX_SIZE`、`LOG_IMPORTANT_MAX_SIZE` 是否列入，待使用者決定
+- 開發用的兩個 log Volume 根目錄可能留有第一版驗證產生的 `general.log`、`important.log`，新版不會讀取或清理
+- 第 1 週任務已全部完成，下一個是第 2 週的 Keycloak 整合
+- 其餘維持 #16 的狀態
+
+---
+
 ## 2026-12-01（二）討論記錄 #16
 
 **本次完成（/dispatch）：完整錯誤 log（ticket-service、kb-service）**
