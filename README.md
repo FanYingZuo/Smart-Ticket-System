@@ -33,8 +33,13 @@
    | `KEYCLOAK_TEST_EMPLOYEE_PASSWORD` | 測試帳號 `test-employee`（`EMPLOYEE`）的密碼 |
    | `KEYCLOAK_TEST_ENGINEER_PASSWORD` | 測試帳號 `test-engineer`（`ENGINEER`）的密碼 |
    | `KEYCLOAK_TEST_ADMIN_PASSWORD` | 測試帳號 `test-admin`（`ADMIN`）的密碼 |
+   | `GITHUB_CLIENT_ID` | GitHub OAuth App 的 Client ID（見「第三方登入」） |
+   | `GITHUB_CLIENT_SECRET` | GitHub OAuth App 的 Client Secret |
+   | `GOOGLE_CLIENT_ID` | Google OAuth 用戶端的 Client ID |
+   | `GOOGLE_CLIENT_SECRET` | Google OAuth 用戶端的用戶端密鑰 |
 
    - 任何一個變數缺少或為空，`docker compose up` 會直接報錯並停止。
+   - 只想執行系統、不使用第三方登入時，上面四個 `GITHUB_*`、`GOOGLE_*` 變數填任意非空的假值即可啟動（第三方登入按鈕仍會顯示，但無法登入成功）。注意 realm 匯入時就會代入這些假值，之後只在 `.env` 改成真值不會生效，處理方式見「第三方登入」的「建立 OAuth 用戶端」與「已匯入過 realm 的環境：重新匯入」。
    - 密碼請只用英數字；含單引號或反斜線會破壞資料庫初始化 SQL。
    - 這些密碼只在第一次初始化時套用（MySQL 帳號、RabbitMQ 使用者、Keycloak 管理員與測試帳號）；之後修改 `.env` 不會改到既有密碼。
 
@@ -106,7 +111,7 @@ ticket-service 與 kb-service 以 OAuth2 Resource Server 驗證 Keycloak 發出�
 
 ### realm 設定
 
-`docker compose up` 時，Keycloak 以 `--import-realm` 匯入 [`keycloak/smart-ticket-realm.json`](keycloak/smart-ticket-realm.json)，內容如下。不開放自行註冊。
+`docker compose up` 時，Keycloak 以 `--import-realm` 匯入 [`keycloak/smart-ticket-realm.json`](keycloak/smart-ticket-realm.json)，內容如下。不開放以帳號密碼自行註冊；GitHub、Google 首次登入會自動建立帳號（見「第三方登入」）。
 
 | 項目 | 說明 |
 |---|---|
@@ -117,10 +122,11 @@ ticket-service 與 kb-service 以 OAuth2 Resource Server 驗證 Keycloak 發出�
 | `smart-ticket-dev-cli` | **僅限本機開發**的 public client，只允許以帳號密碼直接換 Token（direct access grants），不可用於對外環境 |
 | `engineer_id` | 使用者屬性，只有管理員能查看與修改，放在 access token 的 `engineer_id` claim（數值）；`test-engineer` 為 `1` |
 | `admin-cli` | Keycloak 內建 client，本 realm 已關閉帳號密碼直接換 Token（`master` realm 的管理員登入不受影響） |
+| 第三方登入 | Identity Provider `github`、`google`，首次登入自動建立帳號並授予 `EMPLOYEE` |
 
 Keycloak 的 8080 埠只綁定 `127.0.0.1`，只有本機能連（開發模式走 HTTP）；其他機器無法連到登入頁與管理主控台。兩服務經容器網路連線，不受影響。
 
-- realm 已存在時**整份略過匯入**：之後修改設定檔或 `.env` 的測試帳號密碼都不會生效，須在管理主控台修改，或依下方步驟重新匯入。
+- realm 已存在時**整份略過匯入**：之後修改設定檔，或 `.env` 的測試帳號密碼、第三方登入金鑰，都不會生效，須在管理主控台修改，或依下方步驟重新匯入。
 - 新增工程師時，在管理主控台指派 `ENGINEER` 角色並填入 `engineer_id`（正整數）。Keycloak 只檢查格式，**不檢查是否重複**，須由管理員確保不重複。
 - Token 的 issuer 固定為 `http://localhost:8080/realms/smart-ticket`（`docker-compose.yml` 的 `KC_HOSTNAME`）。服務端可用環境變數覆寫：`KEYCLOAK_ISSUER_URI`（須與 Token 的 `iss` 完全相同）、`KEYCLOAK_JWK_SET_URI`（服務取得驗證金鑰的網址；compose 內走容器網路 `http://keycloak:8080/...`）。本機直接執行服務時，預設值即指向 `localhost:8080`。
 
@@ -128,9 +134,9 @@ Keycloak 的 8080 埠只綁定 `127.0.0.1`，只有本機能連（開發模式�
 
 加入固定使用者 ID 之前匯入的 realm，測試帳號的 ID 是 Keycloak 隨機產生的，與測試工單的 `requester_id` 對不上（例如 `test-employee` 無法結案自己的測試工單）。`docker-compose.yml` 將 `./keycloak` 唯讀掛載到容器的匯入目錄，並以 `start-dev --import-realm` 啟動：每次啟動都會讀取設定檔，但只在 `smart-ticket` realm 不存在時匯入。因此要先刪除 realm。realm 資料存在 MySQL 的 `keycloak_db`，不需要刪除任何 Volume，也**不要**使用 `docker compose down -v`。
 
-> **注意：** 刪除 realm 會一併刪除其中**所有手動建立或修改的內容**，包括自行新增的帳號、角色指派、`engineer_id`、修改過的密碼、client 與第三方登入等設定，且無法復原。需要保留的內容請先自行記下，匯入後重新設定。先前建立、`requester_id` 指向舊帳號 ID 的工單，也不會自動改成新 ID。
+> **注意：** 刪除 realm 會一併刪除其中**所有手動建立或修改的內容**，包括自行新增的帳號、第三方登入自動建立的帳號、角色指派、`engineer_id`、修改過的密碼、client 與手動調整過的第三方登入等設定，且無法復原。需要保留的內容請先自行記下，匯入後重新設定。先前建立、`requester_id` 指向舊帳號 ID 的工單，也不會自動改成新 ID。
 
-1. 確認 `.env` 內三個 `KEYCLOAK_TEST_*_PASSWORD` 已填好（重新匯入時套用目前的值）。
+1. 確認 `.env` 內三個 `KEYCLOAK_TEST_*_PASSWORD` 與四個第三方登入變數（`GITHUB_*`、`GOOGLE_*`）已填好（重新匯入時套用目前的值）。
 2. 開啟管理主控台 http://localhost:8080/admin ，以 `admin` 登入。
 3. 在左上方的 realm 選單切換到 `smart-ticket`。**確認選到的不是 `master`。**
 4. 進入「Realm settings」，由右上角的「Action」選單選「Delete」並確認。
@@ -143,6 +149,68 @@ Keycloak 的 8080 埠只綁定 `127.0.0.1`，只有本機能連（開發模式�
 6. 等 `docker compose ps` 顯示 keycloak 為 `healthy` 後，重新取得 Token（舊 Token 不要再使用）。
 
 ticket-service 也需更新到含 `requester_id` 欄位的版本（`docker compose up -d --build`）。啟動時會自動新增欄位，並替測試工單（id 1–5）中尚無開單人的列補上 `test-employee` 的 ID。其他在加欄位前就存在的工單，`requester_id` 會是空字串，沒有任何帳號被視為開單人。
+
+### 第三方登入（GitHub、Google）
+
+第三方登入由 Keycloak 的 Identity Provider 處理，兩個業務服務不直接串接 GitHub、Google。
+
+#### 驗證狀態
+
+- **實際登入**：以一次性 Keycloak 容器（內建資料庫、`.env` 中的真實金鑰）用 Google 與 GitHub 登入成功，帳號自動建立並連結，業務角色只有 `EMPLOYEE`。當時的 mapper 類型是用管理 API 改成正確值的，不是由修正後的 realm 設定檔匯入；兩個平台是在不同次的容器各自驗證角色。
+- **匯入檢查**：之後以修正後的 realm 設定檔做全新匯入（假金鑰），確認兩個 Identity Provider 啟用、佔位字串有代換、sync mode 為 `IMPORT`（Identity Provider）加 `INHERIT`（mapper）、兩個 mapper 類型存在、`default-roles-smart-ticket` 的內容不含業務角色。這次沒有實際登入。
+- **現有開發環境**：以修正後的設定檔重新匯入後，GitHub 實際登入成功；再以相同 Email 的 Google 帳號登入，經帳號連結（見「同一 Email 的帳號」）成功。結果是同一個帳號同時連結 GitHub 與 Google，沒有多建帳號，業務角色只有 `EMPLOYEE`。
+- **尚未實測**：移除 `EMPLOYEE` 後再次登入是否維持、連結到 `ENGINEER`／`ADMIN` 帳號時的角色、以第三方登入取得的 Token 呼叫 API。
+
+#### 建立 OAuth 用戶端
+
+兩個平台都需自行建立 OAuth 用戶端，回呼網址須與下表完全相同：
+
+| 平台 | 建立位置 | 要填的回呼網址 |
+|---|---|---|
+| GitHub | Settings → Developer settings → OAuth Apps，填在「Authorization callback URL」 | `http://localhost:8080/realms/smart-ticket/broker/github/endpoint` |
+| Google | Google Cloud Console 建立「網頁應用程式」類型的 OAuth 用戶端，填在「已授權的重新導向 URI」 | `http://localhost:8080/realms/smart-ticket/broker/google/endpoint` |
+
+- GitHub OAuth App 另需填「Homepage URL」，本機使用可填 `http://localhost:8080`。
+- Google 的 OAuth 同意畫面在「測試中」狀態時，只有加入「測試使用者」清單的帳號能登入，請先把要用來登入的 Google 帳號加進去。
+- 將取得的值填入 `.env` 的 `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`。不要寫進其他檔案或 commit。
+- 這些值只在匯入 realm 時代入。**匯入後再改 `.env` 的金鑰不會生效**，須在管理主控台的「Identity providers」修改，或依上方「已匯入過 realm 的環境：重新匯入」處理。
+
+#### 登入測試
+
+1. 開啟帳號主控台 http://localhost:8080/realms/smart-ticket/account/ 。已用其他帳號（含管理員）登入同一個瀏覽器時，請改用無痕視窗。
+2. 在登入頁按「GitHub」或「Google」，完成該平台的授權。首次登入時 Keycloak 若要求補齊個人資料，依畫面填寫。
+3. 以 `admin` 登入管理主控台，切換到 `smart-ticket` realm，在「Users」確認帳號已自動建立，且「Role mapping」中的業務角色只有 `EMPLOYEE`。
+
+第三方登入建立的帳號沒有設定 Keycloak 密碼，不能用下方「本機開發時取得 Token」的帳號密碼方式取得 Token。以第三方登入取得的 Token 呼叫本系統 API 尚未實測。
+
+#### 角色與升級
+
+- GitHub、Google 首次登入建立帳號時只授予業務角色 `EMPLOYEE`。
+- 能開啟本機登入頁的人，用**任何 GitHub 帳號**都能自助建立帳號並取得 `EMPLOYEE`，沒有名單限制。Google 在同意畫面為「測試中」狀態時，只限「測試使用者」清單中的帳號。
+- 兩個 Identity Provider 的 sync mode 為 `IMPORT`（角色 mapper 沿用此設定），角色只在首次建立帳號時授予。依 Keycloak 26.8.2 原始碼，之後登入不會把已移除的 `EMPLOYEE` 加回去；此行為尚未實機驗證，升級後請讓該帳號再登入一次並確認角色。**不要**把 sync mode 改成 `Force`，否則每次登入都會重新授予 `EMPLOYEE`。
+- 對第三方登入建立或連結的帳號指派 `ENGINEER`、`ADMIN` 前，先在管理主控台查看該帳號的「Identity provider links」，核對連結的是本人的第三方帳號。**不能只看姓名或 Email** 判斷是不是本人。
+- `ENGINEER`、`ADMIN` 須在管理主控台手動指派（「Users」→ 選擇帳號 →「Role mapping」），**指派時必須同時移除 `EMPLOYEE`**。同時帶兩個以上業務角色時，業務 API 一律回 403。
+- 指派 `ENGINEER` 時另需填入使用者屬性 `engineer_id`（不可重複的正整數，見上方「realm 設定」）。
+- 角色或屬性修改後，需重新取得 Token 才會反映。
+
+#### 同一 Email 的帳號
+
+第三方帳號的 Email 與既有帳號（含另一個平台建立的帳號）相同時，沿用 Keycloak 預設的 `first broker login` 流程。本機環境未設定 SMTP。實測過的情況（先用 GitHub 建立帳號，再用相同 Email 的 Google 登入）：
+
+1. 出現「Account already exists」，確認既有帳號是本人的，選「Add to existing account」。
+2. 出現「Authenticate to link your account with Google」。第三方登入建立的帳號沒有 Keycloak 密碼，不用填帳號密碼欄，按下方的「GitHub」按鈕驗證身分。
+3. 完成後兩個第三方帳號連到同一個帳號。
+
+其他組合（例如既有帳號是用密碼登入的帳號）尚未實測。
+
+只要發生帳號連結，連結後請在該帳號的「Role mapping」檢查業務角色是否仍只有一個。
+
+#### 既有 realm 的處理
+
+加入第三方登入之前就匯入過 `smart-ticket` realm 的環境，不會自動套用這些設定。先在 `.env` 補上四個變數（否則 `docker compose` 會報錯停止），再擇一處理：
+
+- **重新匯入**：依上方「已匯入過 realm 的環境：重新匯入」操作。注意刪除 realm 會刪掉所有手動建立或修改的內容，含第三方登入自動建立的帳號。
+- **在管理主控台手動設定**（保留既有內容）：切換到 `smart-ticket` realm，在「Identity providers」分別新增 GitHub 與 Google，alias 維持 `github`、`google`（回呼網址依 alias 產生），填入 Client ID 與 Secret。兩者都要設定：「Trust Email」關閉、「Store Tokens」關閉、「First login flow」使用 `first broker login`、「Sync mode」設為「Import」；Google 的「Scopes」填 `openid email profile`。再到各自的「Mappers」新增類型為「Hardcoded Role」的 mapper，角色選 `EMPLOYEE`，sync mode 沿用「Inherit」。其他設定值可對照 realm 設定檔。
 
 ### 本機開發時取得 Token
 
@@ -167,7 +235,7 @@ Token 有效期限很短（Keycloak 預設 5 分鐘），過期後重新取得�
 
 ### 啟用身分驗證之前就啟動過的環境
 
-先在 `.env` 補上三個 `KEYCLOAK_TEST_*_PASSWORD`，再執行 `docker compose up -d --build`。Keycloak 容器重建後，`smart-ticket` realm 尚不存在就會自動匯入。
+先在 `.env` 補上三個 `KEYCLOAK_TEST_*_PASSWORD` 與四個第三方登入變數（`GITHUB_*`、`GOOGLE_*`），再執行 `docker compose up -d --build`。Keycloak 容器重建後，`smart-ticket` realm 尚不存在就會自動匯入。
 
 ## 日誌
 

@@ -4,6 +4,36 @@
 
 ---
 
+## 2026-12-01（二）討論記錄 #22
+
+**本次完成（/dispatch）：第三方登入（GitHub、Google）**
+- 以 Keycloak Identity Provider 串接，金鑰走環境變數（compose 設為必填）；首次建立帳號只給 `EMPLOYEE`。`docker-compose.yml` 與 realm 的初稿是任務開始前已在工作樹的修改，使用者指定納入
+- 修正初稿錯誤：角色 mapper 類型 `hardcoded-realm-role-idp-mapper` 不存在，登入時發生 NullPointerException，改為 `oidc-hardcoded-role-idp-mapper`
+- README 新增第三方登入說明與驗證狀態；新增 realm 設定的回歸測試；`.env.example` 檔尾追加四個假值
+- tester 執行 `mvn -q clean test`（JDK 21）通過：ticket-service 514 項、kb-service 82 項。reviewer 的兩項必須修已處理（README 驗證狀態、`.env.example` 由使用者檢視）；審查後的修改沒有再做一次獨立審查
+- 套用新 compose 後 keycloak `healthy`，兩服務健康檢查 `UP`
+
+**實機驗證：**
+- 一次性 Keycloak 容器（內建資料庫、`.env` 的金鑰；mapper 類型以管理 API 改正）：使用者實際以 Google、GitHub 登入成功，帳號自動建立並連結，業務角色只有 `EMPLOYEE`。GitHub 第一次因 `.env` 金鑰錯誤失敗，使用者更正後成功
+- 以修正後的 realm 檔全新匯入（假金鑰，未登入）：兩個登入方式啟用、金鑰佔位字串有代換、兩個 mapper 類型存在、預設角色不含業務角色
+
+- 現有開發環境重新匯入 realm（經使用者同意，由容器內指令使用其管理員密碼，未顯示）：刪除前列出內容，只有設定檔原有的帳號、角色與 client。匯入後三個測試帳號為固定 ID，兩服務健康檢查 `UP`
+- 現有環境實際登入：使用者以 GitHub 登入成功；再以相同 Email 的 Google 登入，出現「Account already exists」，選擇加入既有帳號並以 GitHub 重新驗證後連結成功。查得只有一個第三方帳號，同時連結兩平台，業務角色只有 `EMPLOYEE`
+
+**尚未實測：**
+- 升級並移除 `EMPLOYEE` 後再次登入不被加回（只有 implementer 查閱 Keycloak 26.8.2 原始碼的依據）
+- 連結到 `ENGINEER`、`ADMIN` 帳號時的角色（若多出 `EMPLOYEE` 會被 403）、與密碼帳號同 Email 的連結
+- 以第三方登入取得的 Token 呼叫 API
+- README 中 GitHub、Google、Keycloak 主控台的選單與欄位名稱未對照實際畫面
+
+**未決事項：**
+- `README.md`「停止與清除」原有 `docker compose down -v` 說明（非本次新增），是否調整待使用者決定
+- 啟用 SMTP 時須重新檢查帳號連結流程
+- 下一個任務：臨時停班登記（`work_closures` 表與管理 API）
+- 其餘維持 #21 的狀態
+
+---
+
 ## 2026-12-01（二）討論記錄 #21
 
 **本次完成：GitHub、Google OAuth 用戶端（【人工】）**

@@ -123,7 +123,7 @@ services:
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2
     # 開發模式。啟動時匯入 keycloak/ 下的 realm 設定（realm、client、角色、測試帳號）；
-    # realm 已存在時略過匯入，之後修改設定檔或 .env 不會改到既有 realm。第三方登入尚未設定。
+    # realm 已存在時略過匯入，之後修改設定檔或 .env 不會改到既有 realm。第三方登入（GitHub、Google）設定在 realm 檔中。
     command: start-dev --import-realm
     environment:
       # 固定對外網址，Token 的 issuer 不隨請求使用的主機名稱改變；須與兩服務的 KEYCLOAK_ISSUER_URI 一致。
@@ -132,6 +132,11 @@ services:
       KEYCLOAK_TEST_EMPLOYEE_PASSWORD: "${KEYCLOAK_TEST_EMPLOYEE_PASSWORD:?請在 .env 設定 KEYCLOAK_TEST_EMPLOYEE_PASSWORD，不可為空}"
       KEYCLOAK_TEST_ENGINEER_PASSWORD: "${KEYCLOAK_TEST_ENGINEER_PASSWORD:?請在 .env 設定 KEYCLOAK_TEST_ENGINEER_PASSWORD，不可為空}"
       KEYCLOAK_TEST_ADMIN_PASSWORD: "${KEYCLOAK_TEST_ADMIN_PASSWORD:?請在 .env 設定 KEYCLOAK_TEST_ADMIN_PASSWORD，不可為空}"
+      # 第三方登入的 OAuth 用戶端，匯入 realm 時代入 Identity Provider 設定。
+      GITHUB_CLIENT_ID: "${GITHUB_CLIENT_ID:?請在 .env 設定 GITHUB_CLIENT_ID，不可為空}"
+      GITHUB_CLIENT_SECRET: "${GITHUB_CLIENT_SECRET:?請在 .env 設定 GITHUB_CLIENT_SECRET，不可為空}"
+      GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:?請在 .env 設定 GOOGLE_CLIENT_ID，不可為空}"
+      GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:?請在 .env 設定 GOOGLE_CLIENT_SECRET，不可為空}"
       KC_DB: mysql
       # 明確指定 UTF-8 連線編碼；useSSL/allowPublicKeyRetrieval 與業務服務一致（MySQL 8 預設 caching_sha2_password，不走 SSL 時需要）。
       KC_DB_URL: jdbc:mysql://mysql:3306/keycloak_db?characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true
