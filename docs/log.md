@@ -4,6 +4,18 @@
 
 ---
 
+## 2026-12-01（二）討論記錄 #21
+
+**本次完成：GitHub、Google OAuth 用戶端（【人工】）**
+- 使用者表示已建立兩個 OAuth 用戶端並要求勾選 `docs/progress.md` 的兩個項目。金鑰未提供給 Claude，回呼網址與登入流程尚未驗證
+
+**未決事項：**
+- 第三方登入實作時須確認：回呼網址指向 Keycloak（`http://localhost:8080/realms/smart-ticket/broker/github/endpoint`、`.../broker/google/endpoint`）、金鑰以環境變數提供、Google 同意畫面若為測試中須加入測試使用者
+- `docs/architecture.md` 第 7 節的對應待確認項目未勾選（本次未要求修改）
+- 其餘維持 #20 的狀態
+
+---
+
 ## 2026-12-01（二）討論記錄 #20
 
 **本次完成：一個帳號只能有一個業務角色（#19 的後續修正）**

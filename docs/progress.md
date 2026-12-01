@@ -46,8 +46,8 @@
 - [x] Keycloak 整合：登入發 Token、API 驗證
 - [x] 至少兩種角色權限區隔
 - [ ] 臨時停班登記：`work_closures` 表與管理 API（限管理者），計時扣除停班時段（見 architecture.md 3.3）
-- [ ] 【人工】建立 GitHub OAuth App，取得 Client ID 與 Secret
-- [ ] 【人工】在 Google Cloud Console 設定同意畫面並建立 OAuth 用戶端，取得 Client ID 與 Secret
+- [x] 【人工】建立 GitHub OAuth App，取得 Client ID 與 Secret
+- [x] 【人工】在 Google Cloud Console 設定同意畫面並建立 OAuth 用戶端，取得 Client ID 與 Secret
 - [ ] 第三方登入（GitHub、Google）
 - [ ] RabbitMQ 異步通知流程，含消費失敗處理策略（死信佇列）
 - [ ] 系統自動分派邏輯（規則式備援先行）
