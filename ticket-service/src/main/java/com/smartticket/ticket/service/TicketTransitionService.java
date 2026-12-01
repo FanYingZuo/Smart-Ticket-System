@@ -33,7 +33,7 @@ public class TicketTransitionService {
     private final TicketRepository ticketRepository;
     private final StatusTransitionRepository statusTransitionRepository;
     private final PauseHistoryRepository pauseHistoryRepository;
-    private final SlaCalculator slaCalculator;
+    private final SlaCalculatorProvider slaCalculatorProvider;
     private final Clock clock;
 
     /**
@@ -100,11 +100,13 @@ public class TicketTransitionService {
         if (fromStatus == TicketStatus.RESOLVED && toStatus == TicketStatus.ASSIGNED) {
             checkReopenWindow(ticketId, now);
         }
+        // 臨時停班在本次轉移只讀一次，停表分鐘與逾期判定使用同一份日曆
+        SlaCalculator slaCalculator = slaCalculatorProvider.current();
 
         ticket.setStatus(toStatus);
         // 停表段必須在 SLA 判定之前寫入：進入 Resolved 時的重算要包含剛結束的這一段
-        applyPause(ticket, fromStatus, toStatus, reason, now);
-        applySla(ticket, fromStatus, toStatus, now);
+        applyPause(ticket, fromStatus, toStatus, reason, now, slaCalculator);
+        applySla(ticket, fromStatus, toStatus, now, slaCalculator);
 
         StatusTransition history = new StatusTransition();
         history.setTicket(ticket);
@@ -129,7 +131,7 @@ public class TicketTransitionService {
      * @throws TicketDataInconsistencyException 停表紀錄與工單狀態不一致
      */
     private void applyPause(Ticket ticket, TicketStatus fromStatus, TicketStatus toStatus, String reason,
-                            LocalDateTime now) {
+                            LocalDateTime now, SlaCalculator slaCalculator) {
         if (fromStatus == TicketStatus.PENDING) {
             PauseHistory pause = pauseHistoryRepository.findByTicketIdAndExitedAtIsNull(ticket.getId())
                     // 資料錯誤：不補建紀錄，拒絕轉移
@@ -160,7 +162,8 @@ public class TicketTransitionService {
      * 依轉移寫入 SLA 欄位（architecture.md 3.2、3.3、8.1），與狀態變更、歷程寫入在同一個交易。
      * 逾期一律以當下的日曆重算，不比對 due time；due time 不在轉移時更動。
      */
-    private void applySla(Ticket ticket, TicketStatus fromStatus, TicketStatus toStatus, LocalDateTime now) {
+    private void applySla(Ticket ticket, TicketStatus fromStatus, TicketStatus toStatus, LocalDateTime now,
+                          SlaCalculator slaCalculator) {
         if (fromStatus == TicketStatus.OPEN && toStatus == TicketStatus.ASSIGNED) {
             // 只在首次進入 Assigned 時寫入；轉派、重開都不更新回應欄位
             if (ticket.getRespondedAt() == null) {

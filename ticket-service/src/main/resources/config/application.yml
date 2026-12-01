@@ -2,6 +2,11 @@
 # src/test/resources/application.yml 會整份覆蓋 classpath:/application.yml，
 # 放在這裡可讓測試與正式環境使用同一份設定（log 格式、工作日曆清單的結構）。
 spring:
+  servlet:
+    multipart:
+      # 本服務沒有上傳端點。啟用時 DispatcherServlet 會在攔截器的權限檢查之前解析 multipart 請求，
+      # 使沒有權限的呼叫者收到 500 或 413 而不是 403。日後新增上傳端點時須重新處理此順序。
+      enabled: false
   security:
     oauth2:
       resourceserver:
@@ -44,7 +49,8 @@ ticket:
     # 日期格式 yyyy-MM-dd。修改清單後須重啟 ticket-service 才生效。
     # 實際日期須依人事行政總處公告填入並由維護者確認，目前刻意留空。
     calendar:
-      # 休假日：整天不計工作時間（國定假日、颱風假等臨時停班）
+      # 休假日：整天不計工作時間（國定假日等事先公告的整天休假）。
+      # 颱風假等臨時停班不寫在這裡，由管理者以 /api/work-closures 登記到資料庫，不須重啟。
       holidays: []
       # 補班日：落在週末但照常上班，按 09:00–18:00 計算（須為週六或週日）
       makeup-workdays: []

@@ -4,6 +4,45 @@
 
 ---
 
+## 2026-12-01（二）討論記錄 #23
+
+**本次完成（/dispatch）：臨時停班登記**
+- 新增 `work_closures` 表（8.1）與登記、查詢、取消三個 API（9.1，限 `ADMIN`）
+- 工作時間扣除未取消停班時段的聯集；每次計算重讀資料庫，不快取。`SlaCalculator` bean 移除，改經 `SlaCalculatorProvider.current()` 取得，日後建單算 due time 也須走此路徑
+- 併發取消以條件式更新處理，後到者回 409 `WORK_CLOSURE_ALREADY_CANCELLED`
+- reviewer 必須修一項：非 ADMIN 送 multipart 回 500 或 413。已關閉 multipart（`spring.servlet.multipart.enabled: false`，日後新增上傳端點須重新處理檢查順序；狀態轉移端點收到 multipart 回 415）。另修正 `Accept: application/xml` 時業務錯誤回 500。修正後沒有再做一次獨立審查
+- tester 執行 `mvn -q clean test`（JDK 21）通過：ticket-service 667 項、kb-service 82 項
+- 重建後兩服務健康檢查 `UP`，未帶 Token 呼叫停班 API 回 401；implementer 確認既有 MySQL 已建出 `work_closures`（時間欄位 `datetime(6)`，同其他表）
+
+**使用者定案（規格原本未寫，尚未寫入 `docs/architecture.md`）：**
+- 查詢分頁：`page`、`size`，預設每頁 20、上限 100；預設依 `startsAt` 由新到舊，可用 `sort` 改；回應含總數與頁數
+- 期間篩選：`from`、`to` 皆可省略，停班時段與查詢期間重疊即列出，端點相接不算；兩者都給時 `to` 須晚於 `from`；`includeCancelled=true` 才列已取消
+- 停班 API 上非 `ADMIN` 一律先回 403，不檢查請求內容；取消不存在的紀錄也回 403
+
+**實作時自行決定（規格未寫）：**
+- `size` 超過 100、查詢參數重複或空字串回 400，未知參數忽略；`page` 從 0 起算；`sort` 只接受單一 `欄位[,asc|desc]`（`id`、`startsAt`、`endsAt`、`createdAt`、`cancelledAt`）
+- 時間只接受 ISO 當地時間（帶時區回 400），年份 1000–9999；request body 多餘欄位忽略；登記回 201、取消回 200
+
+**審查意見，本次保留：**
+- 停班紀錄遇鎖等待逾時或 deadlock 時回 409 `CONCURRENT_MODIFICATION`，訊息寫的是工單。9.3 只定義工單轉移的併發衝突，停班的錯誤碼與訊息屬規格未定義；一般併發取消不會走到此處
+- 管理者帶不相容的 `Accept`（如 `text/plain`）登記時回 406，但資料已寫入（框架既有行為；取消與轉移依同樣機制推斷也有，未實測）。直接加 `produces` 會讓非管理者先拿到 406，與「先回 403」衝突
+
+**尚未實測：**
+- 併發取消只在 H2 驗證，MySQL 未測；未用 Keycloak 真實 Token 呼叫開發環境的停班 API
+- 轉移交易建立資料庫快照後才提交的停班，該次轉移推斷看不到（依 REPEATABLE READ 推斷）
+- 超過 Tomcat 可丟棄上限（預設 2MB）的 multipart 請求，用戶端是否收得到 403
+- implementer 測試時 kb-service `RequestIdTest.generatedIdIsNotRegeneratedOnErrorDispatch` 失敗過一次（本次未改 kb-service，之後皆通過，原因未查）
+
+**未決事項：**
+- 停班長度沒有上限（規格未規定）：年份誤打成遠期會讓工作時間長期歸零，且到期時間計算可能逐日迴圈很久或超出資料庫日期範圍。建單任務前須決定
+- ADMIN 對停班 API 送 multipart 回框架格式的 415（9.3 未列）
+- 上述使用者定案是否寫入 `docs/architecture.md`；README 是否補停班 API 說明
+- 本機預設 JDK 25 仍無法編譯（既有問題）
+- 下一個任務：RabbitMQ 異步通知流程（第 7 節死信佇列 / 重試上限策略尚未決定）
+- 其餘維持 #22 的狀態
+
+---
+
 ## 2026-12-01（二）討論記錄 #22
 
 **本次完成（/dispatch）：第三方登入（GitHub、Google）**

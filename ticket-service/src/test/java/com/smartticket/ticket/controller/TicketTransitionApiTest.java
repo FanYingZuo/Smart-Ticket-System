@@ -217,6 +217,35 @@ class TicketTransitionApiTest {
         assertThat(body.get("fieldErrors").get("id").asText()).isNotBlank();
     }
 
+    /** 本服務沒有上傳端點，multipart 與其他不支援的 Content-Type 一樣回 415，且與工單是否存在無關。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"multipart/form-data", "multipart/form-data; boundary=x", "text/plain"})
+    void unsupportedContentType_returns415WithoutChanges(String contentType) throws Exception {
+        Long id = ticketIn(TicketStatus.ASSIGNED);
+
+        // 超過框架預設單檔 1MB 上限的 multipart part
+        String large = "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\n"
+                + "a".repeat(1_100_000) + "\r\n--x--\r\n";
+
+        for (Object target : List.of(id, 999_999L)) {
+            for (String body : List.of("abc", large)) {
+                assertThat(put(target, body, contentType, "*/*").statusCode()).isEqualTo(415);
+            }
+        }
+        assertUnchanged(id, TicketStatus.ASSIGNED, 0);
+    }
+
+    /** 用戶端不接受 JSON 時，錯誤回應仍為 9.3 格式的 JSON。 */
+    @Test
+    void errorResponse_isJsonWhenClientAcceptsOnlyXml() throws Exception {
+        HttpResponse<String> response =
+                put(999_999L, "{\"toStatus\":\"ASSIGNED\"}", "application/json", "application/xml");
+
+        assertError(response, 404, "TICKET_NOT_FOUND");
+        assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(
+                value -> assertThat(value).startsWith("application/json"));
+    }
+
     /** 檢查 9.3 的格式與 4.2 的 request id，回傳解析後的 body 供進一步檢查。 */
     private JsonNode assertError(HttpResponse<String> response, int status, String code)
             throws IOException {
@@ -260,9 +289,15 @@ class TicketTransitionApiTest {
 
     private HttpResponse<String> put(Object id, String requestBody)
             throws IOException, InterruptedException {
+        return put(id, requestBody, "application/json", "*/*");
+    }
+
+    private HttpResponse<String> put(Object id, String requestBody, String contentType, String accept)
+            throws IOException, InterruptedException {
         HttpRequest request = HttpRequest
                 .newBuilder(URI.create("http://localhost:" + port + "/api/tickets/" + id + "/transition"))
-                .header("Content-Type", "application/json")
+                .header("Content-Type", contentType)
+                .header("Accept", accept)
                 .header("Authorization", TestTokens.bearer())
                 .header(REQUEST_ID_HEADER, "api-test-1")
                 .PUT(HttpRequest.BodyPublishers.ofString(requestBody))

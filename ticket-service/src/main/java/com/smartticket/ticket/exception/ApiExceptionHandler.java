@@ -6,6 +6,7 @@ import com.smartticket.ticket.web.ErrorReasons;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
@@ -16,6 +17,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 將例外轉為 architecture.md 9.3 的錯誤格式。
@@ -27,7 +29,13 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(BusinessException.class)
     ResponseEntity<ErrorResponse> handleBusiness(BusinessException ex, HttpServletRequest request) {
-        return respond(request, ex.getErrorCode(), ex.getMessage(), null, ex.getMessage());
+        String logReason = ex.getMessage();
+        if (!ex.getFieldErrors().isEmpty()) {
+            logReason += "：" + ex.getFieldErrors().entrySet().stream()
+                    .map(entry -> entry.getKey() + " " + entry.getValue())
+                    .collect(Collectors.joining("、"));
+        }
+        return respond(request, ex.getErrorCode(), ex.getMessage(), ex.getFieldErrors(), logReason);
     }
 
     /**
@@ -71,7 +79,9 @@ public class ApiExceptionHandler {
     private static ResponseEntity<ErrorResponse> respond(HttpServletRequest request,
             ErrorCode code, String message, Map<String, String> fieldErrors, String logReason) {
         ErrorLogAttributes.describe(request, code.httpStatus().value(), code.name(), logReason);
+        // 固定回 JSON：若依 Accept 協商，用戶端只接受其他格式時本方法的回應寫不出去，會變成 500
         return ResponseEntity.status(code.httpStatus())
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(new ErrorResponse(code.name(), message, fieldErrors));
     }
 }
