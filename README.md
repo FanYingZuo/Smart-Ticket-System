@@ -79,6 +79,13 @@ ticket-service 與 kb-service 以 OAuth2 Resource Server 驗證 Keycloak 發出�
 
 目前套用在 `PUT /api/tickets/{id}/transition`（完整對照表見 `docs/architecture.md` 4.1）。角色取自 access token 的 `realm_access.roles`。
 
+每個帳號只給一個業務角色（`EMPLOYEE`、`ENGINEER`、`ADMIN`）：
+
+- Token 同時帶兩個以上業務角色時視為帳號設定錯誤，業務 API 一律回 403 `FORBIDDEN`，且在查詢任何資料之前就拒絕。Keycloak 內建角色（`offline_access`、`uma_authorization`、`default-roles-*` 等）不計入。
+- 沒有任何業務角色時不因此拒絕，與角色無關的權限（開單人結案）仍適用。
+
+工單的身分判定：
+
 - **開單人**：Token 的 `sub` 等於工單的 `requester_id`，與角色無關。
 - **負責工程師**：具 `ENGINEER` 角色，且 Token 的 `engineer_id`（正整數）等於工單的 `assignee_id`。
 
@@ -90,11 +97,12 @@ ticket-service 與 kb-service 以 OAuth2 Resource Server 驗證 Keycloak 發出�
 
 依下列順序檢查，回應第一個不符合的結果（請求內容格式錯誤的 400 在這之前）：
 
-1. 找不到工單：404 `TICKET_NOT_FOUND`。
-2. 呼叫者不是開單人，也不是負責工程師：403 `FORBIDDEN`（訊息不透露工單狀態、開單人或負責人）。
-3. 轉移不合法：409 `INVALID_STATUS_TRANSITION`。
-4. 轉移合法但身分不符上表：403 `FORBIDDEN`。
-5. 其他檢查，例如超過重開期限回 409 `REOPEN_WINDOW_EXPIRED`。
+1. Token 帶兩個以上業務角色：403 `FORBIDDEN`。
+2. 找不到工單：404 `TICKET_NOT_FOUND`。
+3. 呼叫者不是開單人，也不是負責工程師：403 `FORBIDDEN`（訊息不透露工單狀態、開單人或負責人）。
+4. 轉移不合法：409 `INVALID_STATUS_TRANSITION`。
+5. 轉移合法但身分不符上表：403 `FORBIDDEN`。
+6. 其他檢查，例如超過重開期限回 409 `REOPEN_WINDOW_EXPIRED`。
 
 ### realm 設定
 

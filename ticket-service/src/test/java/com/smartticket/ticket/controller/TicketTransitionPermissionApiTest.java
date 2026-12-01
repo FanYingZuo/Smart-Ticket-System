@@ -117,6 +117,31 @@ class TicketTransitionPermissionApiTest {
         assertThat(response.statusCode()).isEqualTo(200);
     }
 
+    /** 預設 Token 兼為開單人與負責工程師、轉移合法，多一個業務角色仍回 403。 */
+    @Test
+    void multipleBusinessRoles_get403() throws Exception {
+        Long id = ticket(TicketStatus.ASSIGNED, TestTokens.SUBJECT);
+        JWTClaimsSet claims = TestTokens.claims()
+                .claim("realm_access", Map.of("roles", List.of("offline_access", "ENGINEER", "ADMIN")))
+                .build();
+
+        assertForbidden(put(id, "PENDING", claims), "帳號角色設定錯誤，請聯絡系統管理員");
+        assertUnchanged(id, TicketStatus.ASSIGNED);
+        // 工單不存在時同樣回 403，不回 404
+        assertForbidden(put(999_999L, "PENDING", claims), "帳號角色設定錯誤，請聯絡系統管理員");
+    }
+
+    @Test
+    void repeatedSameRole_isNotMultipleRoles() throws Exception {
+        Long id = ticket(TicketStatus.ASSIGNED, "someone-else");
+
+        HttpResponse<String> response = put(id, "PENDING", TestTokens.claims()
+                .claim("realm_access", Map.of("roles", List.of("ENGINEER", "ENGINEER")))
+                .build());
+
+        assertThat(response.statusCode()).isEqualTo(200);
+    }
+
     @Test
     void tokenWithoutSubject_isNotTheRequester() throws Exception {
         Long id = ticket(TicketStatus.RESOLVED, "");

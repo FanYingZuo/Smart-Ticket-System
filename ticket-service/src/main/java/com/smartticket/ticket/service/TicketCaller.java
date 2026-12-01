@@ -1,6 +1,8 @@
 package com.smartticket.ticket.service;
 
 import com.smartticket.ticket.entity.Ticket;
+import com.smartticket.ticket.exception.BusinessException;
+import com.smartticket.ticket.exception.ErrorCode;
 
 import java.util.Objects;
 import java.util.Set;
@@ -18,9 +20,24 @@ public record TicketCaller(String userId, String username, Set<String> roles, Lo
 
     private static final String ENGINEER_ROLE = "ENGINEER";
 
+    /** 業務角色；roles 內的其他值（Keycloak 內建角色）不屬於業務角色。 */
+    private static final Set<String> BUSINESS_ROLES = Set.of("EMPLOYEE", ENGINEER_ROLE, "ADMIN");
+
     public TicketCaller {
         Objects.requireNonNull(username, "username");
         roles = Set.copyOf(roles);
+    }
+
+    /**
+     * 帶兩個以上業務角色視為帳號設定錯誤；沒有業務角色不在此拒絕。
+     * 每個業務 API 都須在查詢任何資料之前呼叫。
+     *
+     * @throws BusinessException FORBIDDEN
+     */
+    void requireAtMostOneBusinessRole() {
+        if (roles.stream().filter(BUSINESS_ROLES::contains).count() > 1) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "帳號角色設定錯誤，請聯絡系統管理員");
+        }
     }
 
     /** 開單人：sub 等於工單的 requester_id，與角色無關。 */

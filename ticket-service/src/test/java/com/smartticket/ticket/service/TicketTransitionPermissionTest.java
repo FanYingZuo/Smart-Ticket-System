@@ -44,6 +44,7 @@ class TicketTransitionPermissionTest {
     private static final long ASSIGNEE = 7L;
 
     private static final String UNRELATED_MESSAGE = "沒有權限操作此工單";
+    private static final String MISCONFIGURED_MESSAGE = "帳號角色設定錯誤，請聯絡系統管理員";
 
     @Autowired
     private TicketTransitionService service;
@@ -176,6 +177,57 @@ class TicketTransitionPermissionTest {
         assertThat(reload(id).getStatus()).isEqualTo(TicketStatus.CLOSED);
     }
 
+    // ---- 多個業務角色 ----
+
+    /** 全部兩個與三個業務角色的組合。 */
+    static Stream<Set<String>> multipleBusinessRoles() {
+        return Stream.of(
+                Set.of("EMPLOYEE", "ENGINEER"),
+                Set.of("EMPLOYEE", "ADMIN"),
+                Set.of("ENGINEER", "ADMIN"),
+                Set.of("EMPLOYEE", "ENGINEER", "ADMIN"));
+    }
+
+    /** 呼叫者兼具開單人與 engineer_id 相符，轉移本身合法，仍一律拒絕。 */
+    @ParameterizedTest
+    @MethodSource("multipleBusinessRoles")
+    void multipleBusinessRoles_areForbiddenEvenWhenTransitionIsAllowed(Set<String> roles) {
+        TicketCaller caller = new TicketCaller(REQUESTER, "user-multi", roles, ASSIGNEE);
+
+        assertMisconfigured(ticketIn(TicketStatus.ASSIGNED), TicketStatus.PENDING, caller);
+        assertMisconfigured(ticketIn(TicketStatus.RESOLVED), TicketStatus.CLOSED, caller);
+    }
+
+    /** 非法轉移也是 403 而非 409。 */
+    @ParameterizedTest
+    @MethodSource("multipleBusinessRoles")
+    void multipleBusinessRoles_areForbiddenBeforeStateCheck(Set<String> roles) {
+        assertMisconfigured(ticketIn(TicketStatus.CLOSED), TicketStatus.ASSIGNED,
+                new TicketCaller(REQUESTER, "user-multi", roles, ASSIGNEE));
+    }
+
+    /** 工單不存在也是 403 而非 404。 */
+    @ParameterizedTest
+    @MethodSource("multipleBusinessRoles")
+    void multipleBusinessRoles_areForbiddenBeforeTicketLookup(Set<String> roles) {
+        BusinessException ex = rejection(999_999L, TicketStatus.ASSIGNED,
+                new TicketCaller(OTHER_USER, "user-multi", roles, null));
+
+        assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN);
+        assertThat(ex.getMessage()).isEqualTo(MISCONFIGURED_MESSAGE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"EMPLOYEE", "ENGINEER", "ADMIN"})
+    void singleBusinessRoleWithKeycloakRoles_isNotAffected(String role) {
+        Long id = ticketIn(TicketStatus.RESOLVED);
+
+        service.transitionByUser(id, TicketStatus.CLOSED, null, new TicketCaller(REQUESTER, "user-" + role,
+                Set.of(role, "offline_access", "uma_authorization", "default-roles-smart-ticket"), null));
+
+        assertThat(reload(id).getStatus()).isEqualTo(TicketStatus.CLOSED);
+    }
+
     // ---- 檢查順序 ----
 
     @Test
@@ -250,6 +302,11 @@ class TicketTransitionPermissionTest {
         return who.equals("requester")
                 ? caller(REQUESTER, "EMPLOYEE", null)
                 : caller(OTHER_USER, "ENGINEER", ASSIGNEE);
+    }
+
+    private void assertMisconfigured(Long id, TicketStatus to, TicketCaller caller) {
+        BusinessException ex = assertRejectedUnchanged(id, to, caller, ErrorCode.FORBIDDEN);
+        assertThat(ex.getMessage()).isEqualTo(MISCONFIGURED_MESSAGE);
     }
 
     private void assertUnrelated(Long id, TicketStatus to, TicketCaller caller) {

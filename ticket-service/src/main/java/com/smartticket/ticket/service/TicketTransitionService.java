@@ -38,7 +38,7 @@ public class TicketTransitionService {
 
     /**
      * 使用者經 API 轉移工單狀態：先檢查權限（architecture.md 4.1），操作者記錄呼叫者的名稱。
-     * 檢查順序：找不到工單、呼叫者與工單無關、非法轉移、身分不符，之後才是重開期限與資料一致性。
+     * 檢查順序：多個業務角色、找不到工單、呼叫者與工單無關、非法轉移、身分不符，之後才是重開期限與資料一致性。
      * 轉移內容與交易行為見 {@link #apply}。
      *
      * @param reason 轉移原因，可為 null
@@ -46,6 +46,7 @@ public class TicketTransitionService {
      */
     @Transactional
     public Ticket transitionByUser(Long ticketId, TicketStatus toStatus, String reason, TicketCaller caller) {
+        caller.requireAtMostOneBusinessRole();
         Ticket ticket = findTicket(ticketId);
         TicketTransitionPermission.requireRelated(ticket, caller);
         requireLegalTransition(ticket.getStatus(), toStatus);
