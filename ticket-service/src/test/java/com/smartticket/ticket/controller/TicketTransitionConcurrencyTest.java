@@ -23,6 +23,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import com.smartticket.ticket.security.TestTokens;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import javax.sql.DataSource;
 import java.io.IOException;
@@ -64,6 +67,11 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TicketTransitionConcurrencyTest.GateConfig.class)
 class TicketTransitionConcurrencyTest {
+
+    @DynamicPropertySource
+    static void tokenProperties(DynamicPropertyRegistry registry) {
+        TestTokens.register(registry);
+    }
 
     private static final long TIMEOUT_SECONDS = 20;
 
@@ -307,6 +315,7 @@ class TicketTransitionConcurrencyTest {
         return HttpRequest
                 .newBuilder(URI.create("http://localhost:" + port + "/api/tickets/" + id + "/transition"))
                 .header("Content-Type", "application/json")
+                .header("Authorization", TestTokens.bearer())
                 .timeout(Duration.ofSeconds(TIMEOUT_SECONDS))
                 .PUT(HttpRequest.BodyPublishers.ofString("{\"toStatus\":\"" + to + "\"}"))
                 .build();

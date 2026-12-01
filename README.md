@@ -30,10 +30,13 @@
    | `KEYCLOAK_DB_PASSWORD` | MySQL 的 Keycloak 專屬帳號 `keycloak` 的密碼 |
    | `RABBITMQ_PASSWORD` | RabbitMQ 使用者 `app` 的密碼 |
    | `KEYCLOAK_ADMIN_PASSWORD` | Keycloak 初始管理員 `admin` 的密碼 |
+   | `KEYCLOAK_TEST_EMPLOYEE_PASSWORD` | 測試帳號 `test-employee`（`EMPLOYEE`）的密碼 |
+   | `KEYCLOAK_TEST_ENGINEER_PASSWORD` | 測試帳號 `test-engineer`（`ENGINEER`）的密碼 |
+   | `KEYCLOAK_TEST_ADMIN_PASSWORD` | 測試帳號 `test-admin`（`ADMIN`）的密碼 |
 
    - 任何一個變數缺少或為空，`docker compose up` 會直接報錯並停止。
    - 密碼請只用英數字；含單引號或反斜線會破壞資料庫初始化 SQL。
-   - 這些密碼只在第一次初始化時套用（MySQL 帳號、RabbitMQ 使用者、Keycloak 管理員）；之後修改 `.env` 不會改到既有密碼。
+   - 這些密碼只在第一次初始化時套用（MySQL 帳號、RabbitMQ 使用者、Keycloak 管理員與測試帳號）；之後修改 `.env` 不會改到既有密碼。
 
 3. 啟動所有服務：
 
@@ -61,6 +64,60 @@ docker compose up -d
 ```
 
 腳本使用 `IF NOT EXISTS`，重複執行不會影響既有的資料庫與帳號。在 Windows 的 Git Bash 執行時，容器內路徑會被自動改寫成 Windows 路徑而失敗，請在該行前加上 `MSYS_NO_PATHCONV=1`，或改用 PowerShell 執行。
+
+## 身分驗證
+
+ticket-service 與 kb-service 以 OAuth2 Resource Server 驗證 Keycloak 發出的 JWT（簽章、issuer、有效期限），不使用 session，也不自行發 Token。只接受 access token（Token 內容的 `typ` 須為 `Bearer`），ID Token 會回 401。
+
+- 除 `/actuator/health` 外，所有請求都要帶 `Authorization: Bearer <access token>`；沒帶或無效回 401（`{"code":"UNAUTHORIZED","message":...}`）。
+- ticket-service 以 Token 的 `preferred_username` 作為操作者，缺少此值的 Token 視為無效。
+- **角色權限尚未實作**：目前任何通過驗證的帳號都能呼叫現有 API。
+- 服務啟動與健康檢查不需要 Keycloak。驗證金鑰在第一次收到 Token 時才向 Keycloak 取得；取不到時帶 Token 的請求回 500，並寫一筆 `ERROR` 紀錄。
+- 含分號、編碼換行等可疑字元的網址會被 Spring Security 以 400 拒絕。
+
+### realm 設定
+
+`docker compose up` 時，Keycloak 以 `--import-realm` 匯入 [`keycloak/smart-ticket-realm.json`](keycloak/smart-ticket-realm.json)，內容如下。不開放自行註冊。
+
+| 項目 | 說明 |
+|---|---|
+| 角色 | `EMPLOYEE`、`ENGINEER`、`ADMIN`，每個帳號只給一個業務角色 |
+| 測試帳號 | `test-employee`、`test-engineer`、`test-admin`，密碼由 `.env` 的 `KEYCLOAK_TEST_*_PASSWORD` 代入 |
+| `smart-ticket-web` | 主要 client（public），只允許 Authorization Code + PKCE（S256）；redirect URI 為 `http://localhost:3000/callback` 與 `http://127.0.0.1:3000/callback`（目前尚無前端） |
+| `smart-ticket-dev-cli` | **僅限本機開發**的 public client，只允許以帳號密碼直接換 Token（direct access grants），不可用於對外環境 |
+| `engineer_id` | 使用者屬性，只有管理員能查看與修改，放在 access token 的 `engineer_id` claim（數值）；`test-engineer` 為 `1` |
+| `admin-cli` | Keycloak 內建 client，本 realm 已關閉帳號密碼直接換 Token（`master` realm 的管理員登入不受影響） |
+
+Keycloak 的 8080 埠只綁定 `127.0.0.1`，只有本機能連（開發模式走 HTTP）；其他機器無法連到登入頁與管理主控台。兩服務經容器網路連線，不受影響。
+
+- realm 已存在時**整份略過匯入**：之後修改設定檔或 `.env` 的測試帳號密碼都不會生效，須在管理主控台修改。
+- 新增工程師時，在管理主控台指派 `ENGINEER` 角色並填入 `engineer_id`（正整數）。Keycloak 只檢查格式，**不檢查是否重複**，須由管理員確保不重複。
+- Token 的 issuer 固定為 `http://localhost:8080/realms/smart-ticket`（`docker-compose.yml` 的 `KC_HOSTNAME`）。服務端可用環境變數覆寫：`KEYCLOAK_ISSUER_URI`（須與 Token 的 `iss` 完全相同）、`KEYCLOAK_JWK_SET_URI`（服務取得驗證金鑰的網址；compose 內走容器網路 `http://keycloak:8080/...`）。本機直接執行服務時，預設值即指向 `localhost:8080`。
+
+### 本機開發時取得 Token
+
+以下使用僅限本機開發的 `smart-ticket-dev-cli`。在 PowerShell 執行（會跳出視窗輸入密碼，密碼不會留在指令歷史）：
+
+```powershell
+$cred = Get-Credential -UserName test-engineer -Message "輸入測試帳號密碼"
+$token = (Invoke-RestMethod -Method Post `
+  -Uri http://localhost:8080/realms/smart-ticket/protocol/openid-connect/token `
+  -Body @{ grant_type = 'password'; client_id = 'smart-ticket-dev-cli'
+           username = $cred.UserName; password = $cred.GetNetworkCredential().Password }).access_token
+
+# 呼叫 API（將 <工單 id> 換成實際的 id）
+Invoke-RestMethod -Method Put -Uri "http://localhost:8081/api/tickets/<工單 id>/transition" `
+  -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' `
+  -Body '{"toStatus":"ASSIGNED"}'
+```
+
+上面的範例若用在 `OPEN` 的工單，就是 Open → Assigned。這依規格是系統動作（`docs/architecture.md` 4.1），任何使用者角色都不能經 API 執行；目前能成功只是因為角色權限尚未實作，該功能完成後經 API 呼叫會回 403。
+
+Token 有效期限很短（Keycloak 預設 5 分鐘），過期後重新取得。不要把 Token 貼到文件、issue 或 log。
+
+### 啟用身分驗證之前就啟動過的環境
+
+先在 `.env` 補上三個 `KEYCLOAK_TEST_*_PASSWORD`，再執行 `docker compose up -d --build`。Keycloak 容器重建後，`smart-ticket` realm 尚不存在就會自動匯入。
 
 ## 日誌
 
@@ -133,6 +190,7 @@ docker compose down -v
 ├── pom.xml                  # Maven 父 POM
 ├── docker-compose.yml       # 一鍵啟動
 ├── init-db/                 # MySQL 初始化腳本
+├── keycloak/                # Keycloak realm 設定（啟動時自動匯入）
 ├── scripts/                 # 工具腳本（find-log.ps1：以 request id 查 log）
 ├── ticket-service/          # 工單服務
 │   ├── Dockerfile
@@ -150,5 +208,6 @@ docker compose down -v
 - Java 17 + Spring Boot 3.3.5
 - Spring Data JPA + MySQL 8.0
 - Spring Boot Actuator（健康檢查）
+- Spring Security OAuth2 Resource Server（驗證 Keycloak 的 JWT）
 - Docker + Docker Compose（multi-stage build）
 - Lombok

@@ -18,6 +18,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import com.smartticket.ticket.security.TestTokens;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import java.io.IOException;
 import java.net.URI;
@@ -35,6 +38,11 @@ import static org.assertj.core.api.Assertions.within;
 /** 使用真實內嵌 Tomcat，連同 X-Request-Id（architecture.md 4.2）一起驗證。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class TicketTransitionApiTest {
+
+    @DynamicPropertySource
+    static void tokenProperties(DynamicPropertyRegistry registry) {
+        TestTokens.register(registry);
+    }
 
     private static final String REQUEST_ID_HEADER = "X-Request-Id";
 
@@ -61,7 +69,7 @@ class TicketTransitionApiTest {
     }
 
     @Test
-    void success_returnsTicketDtoAndRecordsUnauthenticatedActor() throws Exception {
+    void success_returnsTicketDtoAndRecordsPreferredUsername() throws Exception {
         Long id = ticketIn(TicketStatus.OPEN);
         // 將轉移前的 updated_at 固定在過去，比較結果不受時鐘解析度影響。
         // 必須用 JDBC 寫入，經由 Entity 儲存會被 @PreUpdate 覆寫
@@ -89,7 +97,7 @@ class TicketTransitionApiTest {
         assertThat(histories(id)).singleElement().satisfies(history -> {
             assertThat(history.getFromStatus()).isEqualTo(TicketStatus.OPEN);
             assertThat(history.getToStatus()).isEqualTo(TicketStatus.ASSIGNED);
-            assertThat(history.getChangedBy()).isEqualTo("UNAUTHENTICATED");
+            assertThat(history.getChangedBy()).isEqualTo(TestTokens.USERNAME);
             assertThat(history.getReason()).isEqualTo("手動指派");
             assertThat(history.getChangedAt()).isNotNull();
         });
@@ -253,6 +261,7 @@ class TicketTransitionApiTest {
         HttpRequest request = HttpRequest
                 .newBuilder(URI.create("http://localhost:" + port + "/api/tickets/" + id + "/transition"))
                 .header("Content-Type", "application/json")
+                .header("Authorization", TestTokens.bearer())
                 .header(REQUEST_ID_HEADER, "api-test-1")
                 .PUT(HttpRequest.BodyPublishers.ofString(requestBody))
                 .build();

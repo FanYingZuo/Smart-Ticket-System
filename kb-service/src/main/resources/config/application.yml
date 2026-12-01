@@ -1,6 +1,17 @@
 # log 格式設定獨立放在 classpath:/config/：
 # src/test/resources/application.yml 會整份覆蓋 classpath:/application.yml，
 # 放在這裡可讓測試與正式環境使用同一份 log 格式。
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # 驗證 Keycloak 發出的 JWT（architecture.md 4.1）。
+          # issuer-uri 必須與 Token 的 iss 完全相同；jwk-set-uri 是本服務取得驗證金鑰的位址，
+          # 容器內走容器網路（見 docker-compose.yml）。兩者都設定時，啟動不需要連到 Keycloak。
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8080/realms/smart-ticket}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8080/realms/smart-ticket/protocol/openid-connect/certs}
+
 app:
   log:
     # log 檔分層保存（architecture.md 4.2，規則見 logback-spring.xml）。

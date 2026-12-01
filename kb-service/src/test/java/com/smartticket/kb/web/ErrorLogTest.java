@@ -28,6 +28,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import com.smartticket.kb.security.TestTokens;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import java.io.IOException;
 import java.net.Socket;
@@ -57,6 +60,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(OutputCaptureExtension.class)
 class ErrorLogTest {
 
+    @DynamicPropertySource
+    static void tokenProperties(DynamicPropertyRegistry registry) {
+        TestTokens.register(registry);
+    }
+
     private static final String REQUEST_ID_HEADER = "X-Request-Id";
     private static final String JSON = "application/json";
     /** 此前綴的請求只接受 XML 回應 */
@@ -64,6 +72,8 @@ class ErrorLogTest {
     private static final String COMMITTED_NOTE = "回應已送出，用戶端收到的狀態可能不同";
     /** 所有假的敏感值與使用者輸入值都含此字串；任何 log 都不得出現 */
     private static final String SECRET = "FAKESECRET";
+    /** 通過驗證的 Token，讓請求能到達被測的錯誤路徑；同樣不得出現在 log */
+    private static final String TOKEN = TestTokens.valid();
     private static final Pattern LOG_LINE_START = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}T.*");
 
     private final HttpClient client = HttpClient.newHttpClient();
@@ -96,12 +106,21 @@ class ErrorLogTest {
     }
 
     @Test
-    void queryStringHeadersAndPathParameters_areNeverLogged(CapturedOutput output) throws Exception {
-        Result result = send(output, "GET",
-                "/no-such-path;jsessionid=" + SECRET + "?access_token=" + SECRET, null, null);
+    void queryStringAndHeaders_areNeverLogged(CapturedOutput output) throws Exception {
+        Result result = send(output, "GET", "/no-such-path?api_key=" + SECRET, null, null);
 
         assertThat(result.status()).isEqualTo(404);
         assertSingleRecord(result, "WARN", "GET /no-such-path -> 404：路徑不存在");
+    }
+
+    /** 含分號參數的路徑由 Spring Security 的 HttpFirewall 以 400 拒絕，紀錄仍不得含參數內容。 */
+    @Test
+    void pathParameters_areRejectedAndNeverLogged(CapturedOutput output) throws Exception {
+        Result result = send(output, "GET",
+                "/no-such-path;jsessionid=" + SECRET + "?access_token=" + SECRET, null, null);
+
+        assertThat(result.status()).isEqualTo(400);
+        assertSingleRecord(result, "WARN", "GET /no-such-path -> 400：請求不合法");
     }
 
     @Test
@@ -128,7 +147,7 @@ class ErrorLogTest {
                 .contains("POST /test/articles -> 400：欄位驗證失敗：")
                 .contains("title 違反 Size", "tags[*] 違反 NotBlank"));
         assertSingleWarnOrError(result);
-        assertThat(result.log()).doesNotContain(SECRET);
+        assertThat(result.log()).doesNotContain(SECRET, TOKEN);
     }
 
     @Test
@@ -196,6 +215,7 @@ class ErrorLogTest {
                 .newBuilder(URI.create("http://localhost:" + port + "/test/commit-then-boom"))
                 .timeout(Duration.ofSeconds(20))
                 .header(REQUEST_ID_HEADER, id)
+                .header("Authorization", "Bearer " + TOKEN)
                 .build();
         try {
             client.send(request, HttpResponse.BodyHandlers.ofString());
@@ -277,7 +297,7 @@ class ErrorLogTest {
                 .contains(" " + level + " [" + result.id() + "] ")
                 .endsWith(" : " + message));
         assertSingleWarnOrError(result);
-        assertThat(result.log()).doesNotContain(SECRET);
+        assertThat(result.log()).doesNotContain(SECRET, TOKEN);
     }
 
     private static void assertSingleWarnOrError(Result result) {
@@ -310,7 +330,7 @@ class ErrorLogTest {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .timeout(Duration.ofSeconds(20))
                 .header(REQUEST_ID_HEADER, id)
-                .header("Authorization", "Bearer " + SECRET)
+                .header("Authorization", "Bearer " + TOKEN)
                 .header("X-Api-Key", SECRET)
                 .header("Accept", path.startsWith(XML_PREFIX) ? "text/xml" : "*/*")
                 .method(method, body == null

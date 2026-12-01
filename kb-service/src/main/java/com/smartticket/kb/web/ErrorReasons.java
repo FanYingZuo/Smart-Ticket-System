@@ -2,6 +2,7 @@ package com.smartticket.kb.web;
 
 import org.springframework.context.MessageSourceResolvable;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.BindingResult;
 import org.springframework.validation.FieldError;
@@ -89,6 +90,10 @@ public final class ErrorReasons {
         }
         if (thrown instanceof HttpMediaTypeNotAcceptableException) {
             return "無法提供要求的回應格式";
+        }
+        // Token 本身無效是 401；這個例外代表驗證程序無法執行，例如連不到 Keycloak 取得金鑰
+        if (thrown instanceof AuthenticationServiceException) {
+            return "無法驗證 Token：身分驗證服務異常（例如無法取得驗證金鑰）";
         }
         return ofStatus(status);
     }

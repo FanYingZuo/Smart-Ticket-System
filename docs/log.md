@@ -4,6 +4,34 @@
 
 ---
 
+## 2026-12-01（二）討論記錄 #18
+
+**本次完成（/dispatch）：Keycloak 整合（登入發 Token、API 驗證）**
+- 使用者同意進入第 2 週（「目前階段」標記已移動）；準備階段兩個 `【人工】` 項目仍未完成
+- 使用者同意的做法：realm 設定檔放 repo 並啟動時匯入；主要 client 走 Authorization Code + PKCE；帳號密碼直接換 Token 只給本機開發用 client；三角色各一個測試帳號，密碼走環境變數；本任務只做驗證與 401，角色權限與 403 留給下一任務
+- 兩服務以 OAuth2 Resource Server 驗證簽章、issuer、有效期限（要求有 `exp`），只接受 `typ=Bearer` 的 access token；`/actuator/health` 免 Token；ticket-service 的 `changed_by` 改記 `preferred_username`，缺少時回 401
+- 新增相依 `spring-boot-starter-oauth2-resource-server`
+- Keycloak 8080 埠改為只綁 `127.0.0.1`；關閉 `smart-ticket` realm 內建 `admin-cli` 的帳號密碼換 Token（修改前實測可換）
+- 審查後修正：拒收 ID Token（修改前實測可通過）、`admin-cli`、埠綁定、README 範例加註。修正後以 JDK 21 執行 `mvn -q clean test` 通過：ticket-service 352 項、kb-service 82 項。修正後沒有再做一次獨立審查
+- 以一次性 Keycloak 容器（開發資料庫，未動現有環境與 Volume）實測：匯入、環境變數代換密碼、Token 內容、兩服務接受 access token 並拒絕 ID Token、README 的 PowerShell 取 Token 指令（改埠號與工單 id，互動式密碼視窗未測）
+- 尚未實測：Docker 映像建置、套用新 compose、兩服務健康檢查、容器網路取得驗證金鑰、Docker 內重要層 log 寫入
+
+**審查指出、本次未修（保留理由）：**
+- `.env.example` 尚未加入 `KEYCLOAK_TEST_EMPLOYEE_PASSWORD`、`KEYCLOAK_TEST_ENGINEER_PASSWORD`、`KEYCLOAK_TEST_ADMIN_PASSWORD`（審查列為必須修）：權限設定禁止讀取 `.env.*`，須由使用者補上
+- 驗證金鑰取不到時（Keycloak 停止），帶 Token 的請求回 500、Spring 預設錯誤格式：不是 Token 的問題，9.3 也沒有對應錯誤碼；log 有一行 `ERROR`
+- `engineer_id` 不可重複無法由 Keycloak 強制，只檢查正整數格式，由管理員確保（README 已註明）。角色權限會依賴此值
+- 含分號、編碼換行等網址由 404 變 400（Spring Security 預設防護），log 仍記一行
+- 服務不檢查 `aud`／`azp`：同一 realm 任何 client 的 access token 都接受
+- realm 未開啟暴力破解防護（8080 已限本機）
+
+**未決事項：**
+- 使用者在 `.env` 補上三個測試帳號密碼（缺少時 `docker compose` 指令會直接報錯）後，執行 `docker compose up -d --build`，再驗上述尚未實測項目；realm 一旦匯入，改 `.env` 密碼不會生效
+- 下一個任務：至少兩種角色權限區隔（含 403 與「誰能轉出狀態」）；目前任何通過驗證的帳號都能呼叫現有 API
+- 準備階段兩個 Jev `【人工】` 項目待使用者處理
+- 其餘維持 #17 的狀態（重要層在 Docker 內仍未實測）
+
+---
+
 ## 2026-12-01（二）討論記錄 #17
 
 **本次完成（/dispatch）：log 分層保存與查詢（ticket-service、kb-service）**

@@ -37,6 +37,9 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import com.smartticket.ticket.security.TestTokens;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import java.io.IOException;
 import java.net.URI;
@@ -64,6 +67,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Import({RequestIdTest.TestController.class, RequestIdTest.ProbeConfig.class})
 @ExtendWith(OutputCaptureExtension.class)
 class RequestIdTest {
+
+    @DynamicPropertySource
+    static void tokenProperties(DynamicPropertyRegistry registry) {
+        TestTokens.register(registry);
+    }
 
     private static final String HEADER = "X-Request-Id";
     private static final Pattern VALID_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
@@ -286,7 +294,8 @@ class RequestIdTest {
     }
 
     private HttpResponse<String> get(String path, String requestId) throws IOException, InterruptedException {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path));
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("Authorization", TestTokens.bearer());
         if (requestId != null) {
             builder.header(HEADER, requestId);
         }

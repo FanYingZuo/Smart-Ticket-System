@@ -32,7 +32,7 @@
 
 ## 主流程階段（11/16–12/10）待辦
 
-### 第 1 週（11/16–11/22）：工單主流程（目前階段）
+### 第 1 週（11/16–11/22）：工單主流程
 - [x] Request ID：ticket-service、kb-service 支援 `X-Request-Id`，回應與 log 帶同一個 id（見 architecture.md 4.2）
 - [x] 五狀態機（Open → Assigned → Pending → Resolved → Closed）
 - [x] 非法轉移擋下，回傳明確錯誤碼
@@ -42,8 +42,8 @@
 - [x] 完整錯誤 log：ticket-service、kb-service 每個 400 以上回應記一行（方法、路徑、狀態、錯誤碼、原因），500 附堆疊，不含敏感資料，附測試（見 architecture.md 4.2「錯誤回應必有 log」與「敏感資料不進 log」）
 - [x] log 分層保存與查詢：一般 30 天、重要 180 天，寫入 Docker Volume；提供以 request id 查詢的 PowerShell 指令並寫入 README（見 architecture.md 4.2「分層保存」「查詢方式」；排在完整錯誤 log 之後）
 
-### 第 2 週（11/23–11/29）：安全與異步
-- [ ] Keycloak 整合：登入發 Token、API 驗證
+### 第 2 週（11/23–11/29）：安全與異步（目前階段）
+- [x] Keycloak 整合：登入發 Token、API 驗證
 - [ ] 至少兩種角色權限區隔
 - [ ] 臨時停班登記：`work_closures` 表與管理 API（限管理者），計時扣除停班時段（見 architecture.md 3.3）
 - [ ] 【人工】建立 GitHub OAuth App，取得 Client ID 與 Secret

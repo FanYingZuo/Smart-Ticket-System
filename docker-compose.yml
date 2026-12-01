@@ -30,6 +30,10 @@ services:
       - "8081:8080"
     environment:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/ticket_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Taipei
+      # Token 驗證：issuer 是 Token 內的字串（主機看到的網址）；驗證金鑰走容器網路取得。
+      # 刻意不 depends_on keycloak：服務啟動與健康檢查不依賴它。
+      KEYCLOAK_ISSUER_URI: http://localhost:8080/realms/smart-ticket
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/smart-ticket/protocol/openid-connect/certs
       SPRING_DATASOURCE_USERNAME: app
       SPRING_DATASOURCE_PASSWORD: "${DB_APP_PASSWORD:?請在 .env 設定 DB_APP_PASSWORD，不可為空}"
       # log 根目錄；服務固定寫在其下以服務名為名的子目錄（例如 /var/log/smart-ticket/ticket-service）
@@ -58,6 +62,8 @@ services:
       - "8082:8080"
     environment:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/kb_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Taipei
+      KEYCLOAK_ISSUER_URI: http://localhost:8080/realms/smart-ticket
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/smart-ticket/protocol/openid-connect/certs
       SPRING_DATASOURCE_USERNAME: app
       SPRING_DATASOURCE_PASSWORD: "${DB_APP_PASSWORD:?請在 .env 設定 DB_APP_PASSWORD，不可為空}"
       LOG_DIR: /var/log/smart-ticket
@@ -116,9 +122,16 @@ services:
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2
-    # 開發模式；realm、client、角色與第三方登入留待 Keycloak 整合任務設定。
-    command: start-dev
+    # 開發模式。啟動時匯入 keycloak/ 下的 realm 設定（realm、client、角色、測試帳號）；
+    # realm 已存在時略過匯入，之後修改設定檔或 .env 不會改到既有 realm。第三方登入尚未設定。
+    command: start-dev --import-realm
     environment:
+      # 固定對外網址，Token 的 issuer 不隨請求使用的主機名稱改變；須與兩服務的 KEYCLOAK_ISSUER_URI 一致。
+      KC_HOSTNAME: http://localhost:8080
+      # 三個測試帳號的密碼，匯入 realm 時代入設定檔中的同名佔位字串。
+      KEYCLOAK_TEST_EMPLOYEE_PASSWORD: "${KEYCLOAK_TEST_EMPLOYEE_PASSWORD:?請在 .env 設定 KEYCLOAK_TEST_EMPLOYEE_PASSWORD，不可為空}"
+      KEYCLOAK_TEST_ENGINEER_PASSWORD: "${KEYCLOAK_TEST_ENGINEER_PASSWORD:?請在 .env 設定 KEYCLOAK_TEST_ENGINEER_PASSWORD，不可為空}"
+      KEYCLOAK_TEST_ADMIN_PASSWORD: "${KEYCLOAK_TEST_ADMIN_PASSWORD:?請在 .env 設定 KEYCLOAK_TEST_ADMIN_PASSWORD，不可為空}"
       KC_DB: mysql
       # 明確指定 UTF-8 連線編碼；useSSL/allowPublicKeyRetrieval 與業務服務一致（MySQL 8 預設 caching_sha2_password，不走 SSL 時需要）。
       KC_DB_URL: jdbc:mysql://mysql:3306/keycloak_db?characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true
@@ -130,7 +143,11 @@ services:
       # health 端點開在 management 埠 9000，只供容器內 healthcheck 使用，不對主機開放。
       KC_HEALTH_ENABLED: "true"
     ports:
-      - "8080:8080"
+      # 只綁本機：開發模式走 HTTP，且開發用 client 允許以帳號密碼直接換 Token，不對其他機器開放。
+      # 兩服務經容器網路連線，不受影響。
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
     depends_on:
       mysql:
         condition: service_healthy

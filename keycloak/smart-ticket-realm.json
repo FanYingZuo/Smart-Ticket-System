@@ -1,0 +1,153 @@
+{
+  "realm": "smart-ticket",
+  "enabled": true,
+  "registrationAllowed": false,
+  "editUsernameAllowed": false,
+  "sslRequired": "external",
+  "roles": {
+    "realm": [
+      { "name": "EMPLOYEE", "description": "員工" },
+      { "name": "ENGINEER", "description": "工程師" },
+      { "name": "ADMIN", "description": "管理者（兼主管）" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "admin-cli",
+      "name": "${client_admin-cli}",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "attributes": {
+        "client.use.lightweight.access.token.enabled": "true"
+      }
+    },
+    {
+      "clientId": "smart-ticket-web",
+      "name": "Smart Ticket（主要 client：Authorization Code + PKCE）",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:3000/callback",
+        "http://127.0.0.1:3000/callback"
+      ],
+      "webOrigins": [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "engineer_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "engineer_id",
+            "claim.name": "engineer_id",
+            "jsonType.label": "long",
+            "multivalued": "false",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "smart-ticket-dev-cli",
+      "name": "Smart Ticket（僅限本機開發：以帳號密碼直接換 Token）",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "protocolMappers": [
+        {
+          "name": "engineer_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "engineer_id",
+            "claim.name": "engineer_id",
+            "jsonType.label": "long",
+            "multivalued": "false",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "test-employee",
+      "enabled": true,
+      "email": "test-employee@example.com",
+      "emailVerified": true,
+      "firstName": "Test",
+      "lastName": "Employee",
+      "credentials": [
+        { "type": "password", "value": "${KEYCLOAK_TEST_EMPLOYEE_PASSWORD}", "temporary": false }
+      ],
+      "realmRoles": ["default-roles-smart-ticket", "EMPLOYEE"]
+    },
+    {
+      "username": "test-engineer",
+      "enabled": true,
+      "email": "test-engineer@example.com",
+      "emailVerified": true,
+      "firstName": "Test",
+      "lastName": "Engineer",
+      "attributes": {
+        "engineer_id": ["1"]
+      },
+      "credentials": [
+        { "type": "password", "value": "${KEYCLOAK_TEST_ENGINEER_PASSWORD}", "temporary": false }
+      ],
+      "realmRoles": ["default-roles-smart-ticket", "ENGINEER"]
+    },
+    {
+      "username": "test-admin",
+      "enabled": true,
+      "email": "test-admin@example.com",
+      "emailVerified": true,
+      "firstName": "Test",
+      "lastName": "Admin",
+      "credentials": [
+        { "type": "password", "value": "${KEYCLOAK_TEST_ADMIN_PASSWORD}", "temporary": false }
+      ],
+      "realmRoles": ["default-roles-smart-ticket", "ADMIN"]
+    }
+  ],
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{},\"up-username-not-idn-homograph\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"engineer_id\",\"displayName\":\"engineer_id\",\"validations\":{\"pattern\":{\"pattern\":\"^[1-9][0-9]{0,17}$\",\"error-message\":\"engineer_id must be a positive integer\"}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false}]}"
+          ]
+        }
+      }
+    ]
+  }
+}

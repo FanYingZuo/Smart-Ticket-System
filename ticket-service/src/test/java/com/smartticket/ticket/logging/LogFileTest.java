@@ -17,6 +17,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import com.smartticket.ticket.security.TestTokens;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -39,6 +42,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import({LogFileTest.TestController.class, LogFileTest.AuthFilterConfig.class})
 class LogFileTest {
+
+    @DynamicPropertySource
+    static void tokenProperties(DynamicPropertyRegistry registry) {
+        TestTokens.register(registry);
+    }
 
     private static final long MB = 1024 * 1024;
     private static final String SECRET = "FAKESECRET";
@@ -120,12 +128,29 @@ class LogFileTest {
         assertThat(policy.getArchiveSizeCap() + policy.getSegmentSize()).isEqualTo(capBytes);
     }
 
+    /** 實際驗證層回的 401（不是上面模擬的 filter）：兩層都寫入，且不含 Token。 */
+    @Test
+    void realUnauthorizedResponse_isWrittenToBothFilesWithoutToken() throws Exception {
+        String token = TestTokens.sign(TestTokens.claims().build(), TestTokens.untrustedKey());
+        String id = send("/api/probe", 401, "Bearer " + token);
+
+        for (String file : new String[] {"general.log", "important.log"}) {
+            assertThat(await(() -> read(file), id))
+                    .contains(" WARN [" + id + "] ", "GET /api/probe -> 401 UNAUTHORIZED：Token 無效")
+                    .doesNotContain(token);
+        }
+    }
+
     private String send(String path, int expectedStatus) throws Exception {
+        return send(path, expectedStatus, TestTokens.bearer());
+    }
+
+    private String send(String path, int expectedStatus, String authorization) throws Exception {
         String id = UUID.randomUUID().toString();
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .timeout(Duration.ofSeconds(20))
                 .header("X-Request-Id", id)
-                .header("Authorization", "Bearer " + SECRET)
+                .header("Authorization", authorization)
                 .build();
         assertThat(client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode())
                 .isEqualTo(expectedStatus);
