@@ -16,6 +16,12 @@
 - 以一次性 Keycloak 容器（開發資料庫，未動現有環境與 Volume）實測：匯入、環境變數代換密碼、Token 內容、兩服務接受 access token 並拒絕 ID Token、README 的 PowerShell 取 Token 指令（改埠號與工單 id，互動式密碼視窗未測）
 - 尚未實測：Docker 映像建置、套用新 compose、兩服務健康檢查、容器網路取得驗證金鑰、Docker 內重要層 log 寫入
 
+**commit 後補充（同日）：**
+- 使用者已在 `.env` 補上三個變數，並要求代為更新 `.env.example`：只在檔尾追加三個假值，未讀取檔案內容；提交前由使用者檢視差異。下方 `.env.example` 一項與「未決事項」第一項以本段為準
+- 實際環境實測通過：`docker compose up -d --build` 建置成功、所有容器 healthy、兩服務健康檢查 `UP`、`smart-ticket` realm 匯入成功、Keycloak 埠只綁 `127.0.0.1`
+- 兩服務對「未帶 Token」與「偽造簽章」的請求回 401（偽造簽章回 401 而非 500，推斷容器網路可取得驗證金鑰）；四筆紀錄在 Docker 的一般層與重要層都查得到（#17 的重要層未實測事項，401 部分已驗證）
+- 尚未實測：以使用者的測試帳號取得 Token 後呼叫現有環境的 API
+
 **審查指出、本次未修（保留理由）：**
 - `.env.example` 尚未加入 `KEYCLOAK_TEST_EMPLOYEE_PASSWORD`、`KEYCLOAK_TEST_ENGINEER_PASSWORD`、`KEYCLOAK_TEST_ADMIN_PASSWORD`（審查列為必須修）：權限設定禁止讀取 `.env.*`，須由使用者補上
 - 驗證金鑰取不到時（Keycloak 停止），帶 Token 的請求回 500、Spring 預設錯誤格式：不是 Token 的問題，9.3 也沒有對應錯誤碼；log 有一行 `ERROR`
