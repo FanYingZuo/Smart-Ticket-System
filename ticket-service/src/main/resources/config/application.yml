@@ -63,3 +63,17 @@ ticket:
       holidays: []
       # 補班日：落在週末但照常上班，按 09:00–18:00 計算（須為週六或週日）
       makeup-workdays: []
+  assignment:
+    # 規則式自動分派（architecture.md 3.4），建單時於同一交易內執行。修改後須重啟 ticket-service 才生效。
+    # 以下為範例（假的組別與工程師 ID），實際名單由維護者填入；engineer_id 須與 Keycloak 使用者屬性一致。
+    # 預設組別：category 為 null 或不在對應表時使用；未設定時這類工單維持 Open 並記 WARN
+    default-team: general
+    # 組別 → 工程師 engineer_id 清單；組別沒有工程師時工單維持 Open 並記 WARN
+    teams:
+      general: [1, 2]
+      network: [3, 4]
+      software: [5]
+    # category → 組別
+    category-teams:
+      NETWORK: network
+      SOFTWARE: software

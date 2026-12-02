@@ -4,6 +4,29 @@
 
 ---
 
+## 2026-12-02（三）討論記錄 #25
+
+**本次完成（/dispatch）：系統自動分派邏輯（規則式備援）＋啟動時補分派**
+- 先單獨提交 `.env.example` 補上 `NOTIFICATION_DB_PASSWORD`（46dcf66）
+- 使用者定案六項規則（設定檔維護工程師名單與 category 對照、無分類用預設組別、同步執行、未結案只算 ASSIGNED／PENDING、平手挑最小 `engineer_id`、組別無人維持 Open）與「啟動時補分派」，已寫入 `docs/architecture.md` 3.4 與第 7 節
+- ticket-service 新增 `AutoAssignmentService.assign(Ticket)`（沿用既有轉移邏輯，`changed_by` 為 `SYSTEM`）與 `UnassignedTicketRetrier`：`ApplicationReadyEvent` 時依 `created_at` 由舊到新補分派 OPEN 工單，每張獨立交易，單張失敗只記 ERROR
+- tester（JDK 21，`mvn -q test`）通過：ticket-service 700、kb-service 82、notification-service 64 項
+- reviewer 無阻擋問題，三項低嚴重度建議見下
+
+**審查意見，本次保留：**
+- 補分派對已有 `assignee_id`／`assigned_team` 的 OPEN 單會直接覆寫：正常流程 OPEN 單不帶這些值，屬資料異常才會碰到，覆寫以規則重新分派可接受
+- `TicketRepository` Javadoc 孤兒段落與全名 `java.util.Collection`：僅格式問題，不影響行為，下次碰到該檔時順手整理
+- `application.yml` 預設帶範例組別與工程師 ID 1～5：測試需要此設定，README 已提醒部署前替換
+
+**已知限制：** 補分派與新單建立同時發生時可能讀到同一份計數而派給同一人，不加鎖；須等重啟才補分派
+
+**未決事項：**
+- 建單 API（`POST /api/tickets`）尚未實作，`assign()` 尚未接進任何建單流程；已新增 progress.md 待辦，須在同一交易內呼叫 `assign()`
+- 本機 JDK 25 與 Lombok 1.18.34 不相容，測試須用 JDK 21（路徑在 JAVA_HOME 設定）
+- 休假日與補班日實際日期、Jev 相關項目仍待處理
+
+---
+
 ## 2026-12-02（三）討論記錄 #24
 
 **本次完成（/dispatch）：RabbitMQ 異步通知流程與死信佇列**

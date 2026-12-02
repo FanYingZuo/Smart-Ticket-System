@@ -366,3 +366,13 @@ docker compose down -v
 - Spring AMQP（RabbitMQ 事件發布與消費、重試與死信佇列）
 - Docker + Docker Compose（multi-stage build）
 - Lombok
+
+## 規則式自動分派設定（ticket-service）
+
+設定於 `ticket-service/src/main/resources/config/application.yml` 的 `ticket.assignment`（範例為假的組別與 ID，實際名單由維護者填入；修改後須重啟 ticket-service 才生效，不使用資料表）：
+
+- `default-team`：預設組別；工單 `category` 為 null 或不在對應表時使用，轉移歷程 `reason` 會註明使用預設組別。未設定時這類工單維持 `OPEN` 並記 `WARN`。
+- `teams`：組別 → 工程師 `engineer_id` 清單。
+- `category-teams`：`category` → 組別對應表。
+
+建單的同一個交易內，在決定的組別中挑未結案（`ASSIGNED`、`PENDING`）工單數最少的工程師，平手挑 `engineer_id` 最小者，再以 `SYSTEM` 執行 Open → Assigned。組別內沒有工程師時工單維持 `OPEN`，只記一行 `WARN`。
