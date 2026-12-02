@@ -42,7 +42,7 @@
 - [x] 完整錯誤 log：ticket-service、kb-service 每個 400 以上回應記一行（方法、路徑、狀態、錯誤碼、原因），500 附堆疊，不含敏感資料，附測試（見 architecture.md 4.2「錯誤回應必有 log」與「敏感資料不進 log」）
 - [x] log 分層保存與查詢：一般 30 天、重要 180 天，寫入 Docker Volume；提供以 request id 查詢的 PowerShell 指令並寫入 README（見 architecture.md 4.2「分層保存」「查詢方式」；排在完整錯誤 log 之後）
 
-### 第 2 週（11/23–11/29）：安全與異步（目前階段）
+### 第 2 週（11/23–11/29）：安全與異步
 - [x] Keycloak 整合：登入發 Token、API 驗證
 - [x] 至少兩種角色權限區隔
 - [x] 臨時停班登記：`work_closures` 表與管理 API（限管理者），計時扣除停班時段（見 architecture.md 3.3）
@@ -53,8 +53,9 @@
 - [x] 系統自動分派邏輯（規則式備援先行）
 - [x] 建單 API（`POST /api/tickets`，見 architecture.md 9.1）：同一交易內存單並呼叫 `AutoAssignmentService.assign()`，含 SLA due time 與驗證
 
-### AI 整合（11/30–12/6）
-- [ ] Spring AI：Chat、PromptTemplate、Structured Output（TicketTriage）、Function Calling
+### AI 整合（11/30–12/6）（目前階段）
+- [x] Spring AI：Chat、PromptTemplate、Structured Output（TicketTriage）（ai-assist-service，OpenAI）
+- [ ] Spring AI：Function Calling
 - [ ] Chroma RAG：文件入庫、檢索問答、來源引用
 - [ ] Jev 分派決策整合，含降級路徑與型別檢查
 - [ ] Jev 工單打分（難度、緊急、影響）：含範圍檢查、失敗處理與清單排序，排在分派決策與降級路徑之後（見 architecture.md 5.3）

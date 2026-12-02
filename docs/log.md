@@ -4,6 +4,31 @@
 
 ---
 
+## 2026-12-03（四）討論記錄 #27
+
+**本次完成（/dispatch）：ai-assist-service 骨架＋Spring AI 工單分類（Chat／PromptTemplate／Structured Output）**
+- 使用者定案：模型供應商用 OpenAI，金鑰只走環境變數 `OPENAI_API_KEY`，chat 模型預設 gpt-4o-mini（`OPENAI_CHAT_MODEL` 可調）；本次範圍為新增 ai-assist-service ＋ 三項，Function Calling 拆到下一輪；收尾時把 progress.md 的「目前階段」移到 AI 整合（以上尚未寫入 `docs/architecture.md`）
+- 新增 `ai-assist-service` 模組（Spring AI 1.0.0）：`TicketTriageService.triage(title, description)` 以 `PromptTemplate` 組 prompt，`BeanOutputConverter` 解析 `TicketTriage`（category、priority、suggestedTeam、estimatedHours）；回傳 `TriageResult`，失敗（TIMEOUT、CALL_ERROR、PARSE_ERROR、INVALID_RESPONSE）不丟例外；驗證 priority、category／team 白名單、estimatedHours 範圍；WARN log 不含工單內容與金鑰，並關閉會輸出模型原文的 BeanOutputConverter logger
+- 不新增 REST 端點，只有啟動類與 `/actuator/health`
+- progress.md 原一項拆成兩行：本次勾選 Chat／PromptTemplate／Structured Output；Function Calling 留待下一輪
+- tester（JDK 17，無 `OPENAI_API_KEY`，`mvn -q test`）通過：ticket-service 737、kb-service 82、notification-service 64、ai-assist-service 13 項
+- reviewer 無阻擋問題
+
+**審查意見，本次保留：**
+- 以 Jackson 的 `@JsonClassDescription`／`@JsonPropertyDescription` 取代規格 5.1 寫的 `@Description`：Spring 的 `@Description` 不能用在 record 欄位，Jackson 註解為 Spring AI 的 JSON Schema 產生器所認得，效果等價
+- 白名單（categories `NETWORK`、`SOFTWARE`；teams `general`、`network`、`software`）與 ticket-service 設定檔各自維護，需人工同步；AI 無法回傳「其他」類別
+- Spring AI 1.0.0 官方對應 Spring Boot 3.4，專案為 3.3.5；實測編譯、Context 與測試皆通過，日後若出現相容問題可改 `spring-ai.version`
+- 逾時只讓呼叫端立即返回，底層 HTTP 連線是否中斷取決於 OpenAI client
+
+**未決事項：**
+- `.env.example` 尚未加 `OPENAI_API_KEY`（該檔讀取被權限規則擋下，implementer 未修改）；請使用者手動加 `OPENAI_API_KEY=sk-fake-replace-me`
+- ai-assist-service port 8084 為 implementer 的假設（`AI_ASSIST_PORT` 可覆寫），architecture.md 未定義；未納入 docker-compose.yml
+- 未設 `OPENAI_API_KEY` 時 `application.yml` 預設空字串，實際執行時服務啟動或呼叫會失敗，尚未實測
+- 分類結果尚未接入建單流程（建單目前由請求提供 priority）；規格 5.2 與 6.3 對 Jev 職責的矛盾仍待定案
+- 專案仍無覆蓋率工具
+
+---
+
 ## 2026-12-03（四）討論記錄 #26
 
 **本次完成（/dispatch）：建單 API `POST /api/tickets`**

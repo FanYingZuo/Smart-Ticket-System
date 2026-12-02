@@ -1,0 +1,39 @@
+spring:
+  application:
+    name: ai-assist-service
+  ai:
+    openai:
+      # 金鑰只從環境變數讀取，不得寫進檔案
+      api-key: ${OPENAI_API_KEY:}
+      chat:
+        options:
+          # 模型名稱可由環境變數調整，預設用小模型
+          model: ${OPENAI_CHAT_MODEL:gpt-4o-mini}
+          temperature: 0.0
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+logging:
+  pattern:
+    level: "%5p [%X{requestId:-}]"
+  level:
+    # 解析失敗時此 logger 會把模型輸出原文寫進 ERROR log（可能含工單內容），關閉；失敗由 TicketTriageService 記 WARN
+    org.springframework.ai.converter.BeanOutputConverter: "off"
+
+server:
+  # 假設：規格未定義本服務 port，預設 8084
+  port: ${AI_ASSIST_PORT:8084}
+
+ai:
+  triage:
+    # 呼叫模型的逾時；逾時視為分類失敗
+    timeout: 10s
+    # estimatedHours 合理上限（小時），須 > 0 且不超過此值
+    max-estimated-hours: 200
+    # 白名單須與 ticket-service 設定檔 ticket.assignment.category-teams 的 key 與 teams 的 key 一致
+    categories: [NETWORK, SOFTWARE]
+    teams: [general, network, software]
