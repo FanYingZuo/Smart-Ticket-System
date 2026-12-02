@@ -1,0 +1,10 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:notificationdb
+    driver-class-name: org.h2.Driver
+    # 覆蓋正式設定，測試不需要資料庫帳密與 RabbitMQ 密碼
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: create-drop

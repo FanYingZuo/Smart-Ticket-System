@@ -10,9 +10,13 @@ import com.smartticket.ticket.exception.ErrorCode;
 import com.smartticket.ticket.exception.TicketDataInconsistencyException;
 import com.smartticket.ticket.repository.PauseHistoryRepository;
 import com.smartticket.ticket.repository.StatusTransitionRepository;
+import com.smartticket.ticket.event.TicketEventDispatcher;
+import com.smartticket.ticket.event.TicketStatusChangedEvent;
 import com.smartticket.ticket.repository.TicketRepository;
 import com.smartticket.ticket.sla.SlaCalculator;
+import com.smartticket.ticket.web.RequestIdValve;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,6 +25,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.UUID;
 
 /** 工單狀態轉移。 */
 @Service
@@ -35,6 +40,7 @@ public class TicketTransitionService {
     private final PauseHistoryRepository pauseHistoryRepository;
     private final SlaCalculatorProvider slaCalculatorProvider;
     private final Clock clock;
+    private final TicketEventDispatcher eventDispatcher;
 
     /**
      * 使用者經 API 轉移工單狀態：先檢查權限（architecture.md 4.1），操作者記錄呼叫者的名稱。
@@ -116,6 +122,11 @@ public class TicketTransitionService {
         history.setChangedAt(now);
         history.setReason(reason);
         statusTransitionRepository.save(history);
+
+        // 交易提交成功後才發布；回滾不發布，發布失敗也不影響本次轉移（architecture.md 4、6.4）
+        eventDispatcher.publishAfterCommit(new TicketStatusChangedEvent(
+                UUID.randomUUID().toString(), ticketId, fromStatus, toStatus, changedBy, now,
+                MDC.get(RequestIdValve.MDC_KEY)));
 
         return ticket;
     }

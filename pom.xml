@@ -24,5 +24,6 @@
     <modules>
         <module>ticket-service</module>
         <module>kb-service</module>
+        <module>notification-service</module>
     </modules>
 </project>

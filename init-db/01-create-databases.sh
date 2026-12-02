@@ -6,6 +6,7 @@ set -euo pipefail
 : "${MYSQL_ROOT_PASSWORD:?必須在 .env 設定 MYSQL_ROOT_PASSWORD（不可為空）}"
 : "${DB_APP_PASSWORD:?必須在 .env 設定 DB_APP_PASSWORD（不可為空）}"
 : "${KEYCLOAK_DB_PASSWORD:?必須在 .env 設定 KEYCLOAK_DB_PASSWORD（不可為空）}"
+: "${NOTIFICATION_DB_PASSWORD:?必須在 .env 設定 NOTIFICATION_DB_PASSWORD（不可為空）}"
 
 mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" <<EOSQL
 CREATE DATABASE IF NOT EXISTS ticket_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -20,5 +21,11 @@ GRANT ALL PRIVILEGES ON kb_db.* TO 'app'@'%';
 CREATE DATABASE IF NOT EXISTS keycloak_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER IF NOT EXISTS 'keycloak'@'%' IDENTIFIED BY '${KEYCLOAK_DB_PASSWORD}';
 GRANT ALL PRIVILEGES ON keycloak_db.* TO 'keycloak'@'%';
+
+-- notification-service 專用庫與專屬帳號 notification（architecture.md 2：服務間不共用 schema）。
+-- 只授權 notification_db；業務服務帳號 app 不授權此庫，notification 帳號也不授權其他庫。
+CREATE DATABASE IF NOT EXISTS notification_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'notification'@'%' IDENTIFIED BY '${NOTIFICATION_DB_PASSWORD}';
+GRANT ALL PRIVILEGES ON notification_db.* TO 'notification'@'%';
 FLUSH PRIVILEGES;
 EOSQL

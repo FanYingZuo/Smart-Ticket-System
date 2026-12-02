@@ -43,7 +43,16 @@ logging:
     org.apache.tomcat.util.http.Parameters: warn
     org.apache.tomcat.util.http.parser.Cookie: warn
 
+management:
+  health:
+    rabbit:
+      # 健康檢查不依賴 RabbitMQ：事件發布失敗不影響工單轉移（見 ticket.events）
+      enabled: false
+
 ticket:
+  events:
+    # 狀態轉移提交後發布事件到 RabbitMQ（architecture.md 4、6.4）。false 時不發布（測試用）
+    enabled: true
   sla:
     # 工作日曆（architecture.md 3.3）：時區固定 Asia/Taipei，工作時段週一至五 09:00–18:00。
     # 日期格式 yyyy-MM-dd。修改清單後須重啟 ticket-service 才生效。

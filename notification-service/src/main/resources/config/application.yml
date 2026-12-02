@@ -1,0 +1,40 @@
+# 本檔放在 classpath:/config/：
+# src/test/resources/application.yml 會整份覆蓋 classpath:/application.yml，
+# 放在這裡可讓測試與正式環境使用同一份設定。
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  health:
+    rabbit:
+      # 健康檢查只回報本服務程序與資料庫狀態，不因 RabbitMQ 暫時中斷而判定不健康（連線會自動恢復）
+      enabled: false
+
+notification:
+  retry:
+    # 消費失敗的本地重試：失敗後最多再重試 max-retries 次，間隔從 initial-interval 起依 multiplier 遞增
+    # （預設 1s、2s、4s），仍失敗就以死信佇列保存。毒訊息（無法解析）不重試，直接進死信佇列。
+    max-retries: 3
+    initial-interval: 1s
+    multiplier: 2.0
+    max-interval: 10s
+
+app:
+  log:
+    # log 檔分層保存（architecture.md 4.2，規則見 logback-spring.xml，與其他服務相同）。
+    # 這是根目錄，檔案固定寫在其下的 notification-service 子目錄。LOG_DIR 未設定或空白時用系統暫存目錄
+    dir: ${LOG_DIR:}
+    general-max-size: ${LOG_GENERAL_MAX_SIZE:500MB}
+    important-max-size: ${LOG_IMPORTANT_MAX_SIZE:200MB}
+
+logging:
+  pattern:
+    # 每筆 log 在層級後面印出 request id（消費事件期間為事件內的 requestId，其餘顯示 []）
+    level: "%5p [%X{requestId:-}]"
+  level:
+    # SQL 錯誤訊息含欄位值，不寫進 log（architecture.md 4.2）
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "off"
+    org.apache.coyote.http11.Http11Processor: warn
+    org.apache.tomcat.util.http.Parameters: warn
+    org.apache.tomcat.util.http.parser.Cookie: warn

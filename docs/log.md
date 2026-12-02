@@ -4,6 +4,38 @@
 
 ---
 
+## 2026-12-02（三）討論記錄 #24
+
+**本次完成（/dispatch）：RabbitMQ 異步通知流程與死信佇列**
+- ticket-service 在狀態轉移交易提交後（afterCommit）發布事件；發布失敗只記 ERROR，不影響轉移。事件欄位：eventId、ticketId、fromStatus、toStatus、changedBy、changedAt、requestId
+- 新增 notification-service（port 8083）：消費事件寫入通知歷程表 `notification_histories`，以 eventId 冪等；新增 `notification_db` 與專屬帳號 `notification`（`app` 不授權）
+- 失敗策略：本地重試 3 次（間隔 1s、2s、4s，可設定，共最多處理 4 次）後送 DLX → DLQ，附失敗原因 header；毒訊息（解析失敗、事件內 requestId 不合法）不重試直接進 DLQ；不自動重放
+- tester（JDK 21，`mvn -q test`）通過：ticket-service 679、kb-service 82、notification-service 64 項
+- reviewer 的一項中度問題（事件內 requestId 未驗證即寫入資料表）與 RetryProperties 驗證已修正
+
+**使用者定案（規格原本未寫，尚未寫入 `docs/architecture.md`）：**
+- 消費失敗：重試 3 次後進 DLQ；觸發事件為狀態轉移；通知只寫歷程表；本任務新增 notification-service
+
+**實作時自行決定（規格未寫）：**
+- 「重試 3 次」解讀為首次失敗後再重試 3 次；死信以 republish 加 header 實作，失敗時退回 reject
+- `notification_histories` 欄位：id、event_id(unique)、ticket_id、from_status、to_status、changed_by、changed_at、request_id、content、created_at
+- `ticket.events.enabled` 開關（測試關閉）；ticket-service 不 `depends_on` rabbitmq；兩服務關閉 rabbit 健康指標
+- `RetryProperties` 以 `InitializingBean` 驗證（未加 validation 依賴）
+- `scripts/find-log.ps1` 納入 notification-service
+
+**審查意見，本次保留：**
+- 死信 republish 無 mandatory／confirm：DLQ 被手動刪除時可能遺失（拓樸會在連線時重建，風險低，README 已說明未啟用 confirm）
+- 重試在消費執行緒 sleep：資料庫中斷超過約 7 秒時 prefetch 內訊息會進 DLQ，需人工重放（符合定案策略）
+
+**未決事項：**
+- `.env.example` 尚未補 `NOTIFICATION_DB_PASSWORD`（agent 與總管皆無權限修改此檔），須使用者手動補，否則 `docker compose up` 缺變數報錯
+- 未做 docker 實機端到端驗證（真 RabbitMQ／MySQL、DLQ 實際入列、notification-service 映像與健康檢查）
+- architecture.md 待補：notification-service 資料表、notification_db、port 8083、第 7 節 RabbitMQ 失敗策略可勾選
+- 事件先於 notification-service 啟動時發布會因無佇列而丟失（README 已列已知限制）
+- 本機預設 JDK 25 與 Lombok 1.18.34 不相容，跑 mvn 須用 JDK 21
+
+---
+
 ## 2026-12-01（二）討論記錄 #23
 
 **本次完成（/dispatch）：臨時停班登記**

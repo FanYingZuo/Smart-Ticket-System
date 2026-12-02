@@ -1,0 +1,264 @@
+package com.smartticket.ticket.service;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.smartticket.ticket.entity.Priority;
+import com.smartticket.ticket.entity.Ticket;
+import com.smartticket.ticket.entity.TicketStatus;
+import com.smartticket.ticket.event.TicketEventDispatcher;
+import com.smartticket.ticket.event.TicketEventPublisher;
+import com.smartticket.ticket.event.TicketStatusChangedEvent;
+import com.smartticket.ticket.repository.StatusTransitionRepository;
+import com.smartticket.ticket.repository.TicketRepository;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletableFuture;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * 狀態轉移事件的發布時機與失敗隔離（architecture.md 4、6.4）。
+ * 刻意不加 @Transactional：讓 Service 的交易實際 commit / rollback。
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
+@Import({TicketTransitionServiceTest.ClockTestConfig.class, TicketTransitionEventTest.RecordingConfig.class})
+class TicketTransitionEventTest {
+
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 11, 20, 17, 30, 15, 123_456_000);
+
+    @Autowired
+    private TicketTransitionService service;
+
+    @Autowired
+    private TicketRepository ticketRepository;
+
+    @Autowired
+    private StatusTransitionRepository statusTransitionRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private TicketTransitionServiceTest.MutableClock clock;
+
+    @Autowired
+    private RecordingPublisher publisher;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+
+    private ListAppender<ILoggingEvent> logAppender;
+    private Logger dispatcherLogger;
+
+    @BeforeEach
+    void setUp() {
+        ticketRepository.deleteAll();
+        clock.set(NOW);
+        publisher.reset();
+        dispatcherLogger = (Logger) LoggerFactory.getLogger(TicketEventDispatcher.class);
+        logAppender = new ListAppender<>();
+        logAppender.start();
+        dispatcherLogger.addAppender(logAppender);
+    }
+
+    @AfterEach
+    void tearDown() {
+        dispatcherLogger.detachAppender(logAppender);
+        MDC.clear();
+    }
+
+    @Test
+    void publishesOneEventWithTransitionDetails_afterCommit() {
+        Long id = ticketIn(TicketStatus.OPEN);
+        MDC.put("requestId", "req-123");
+
+        service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, "自動指派", "SYSTEM");
+
+        assertThat(publisher.events).hasSize(1);
+        TicketStatusChangedEvent event = publisher.events.get(0);
+        assertThat(event.ticketId()).isEqualTo(id);
+        assertThat(event.fromStatus()).isEqualTo(TicketStatus.OPEN);
+        assertThat(event.toStatus()).isEqualTo(TicketStatus.ASSIGNED);
+        assertThat(event.changedBy()).isEqualTo("SYSTEM");
+        assertThat(event.changedAt()).isEqualTo(NOW.truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+        assertThat(event.requestId()).isEqualTo("req-123");
+        assertThat(UUID.fromString(event.eventId())).isNotNull();
+    }
+
+    /** 發布當下，另一條連線（只看得到已 commit 的資料）已經讀得到新狀態與歷程。 */
+    @Test
+    void publishesOnlyAfterTransactionIsCommitted() {
+        Long id = ticketIn(TicketStatus.OPEN);
+
+        service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "SYSTEM");
+
+        assertThat(publisher.statusSeenByOtherConnection).isEqualTo("ASSIGNED");
+        assertThat(publisher.historyCountSeenByOtherConnection).isEqualTo(1);
+    }
+
+    @Test
+    void eachTransitionGetsItsOwnEventId() {
+        Long id = ticketIn(TicketStatus.OPEN);
+
+        service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "SYSTEM");
+        service.transitionWithoutPermissionCheck(id, TicketStatus.PENDING, null, "engineer_a");
+
+        assertThat(publisher.events).extracting(TicketStatusChangedEvent::eventId).doesNotHaveDuplicates()
+                .hasSize(2);
+    }
+
+    @Test
+    void requestIdIsNull_whenThereIsNoRequest() {
+        Long id = ticketIn(TicketStatus.OPEN);
+
+        service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "SYSTEM");
+
+        assertThat(publisher.events).singleElement()
+                .satisfies(event -> assertThat(event.requestId()).isNull());
+    }
+
+    @Test
+    void publishFailure_doesNotFailOrRollbackTransition_andLogsError() {
+        Long id = ticketIn(TicketStatus.OPEN);
+        publisher.failWith(new IllegalStateException("broker-detail-should-not-be-logged"));
+
+        Ticket result = service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "SYSTEM");
+
+        assertThat(result.getStatus()).isEqualTo(TicketStatus.ASSIGNED);
+        assertThat(ticketRepository.findById(id).orElseThrow().getStatus()).isEqualTo(TicketStatus.ASSIGNED);
+        assertThat(statusTransitionRepository.findByTicketIdOrderByChangedAtAsc(id)).hasSize(1);
+        assertThat(logAppender.list).singleElement().satisfies(entry -> {
+            assertThat(entry.getLevel()).isEqualTo(Level.ERROR);
+            assertThat(entry.getFormattedMessage())
+                    .contains("ticketId=" + id)
+                    .contains("IllegalStateException")
+                    .doesNotContain("broker-detail-should-not-be-logged");
+            assertThat(entry.getThrowableProxy()).isNull();
+        });
+    }
+
+    @Test
+    void rolledBackTransition_publishesNothing() {
+        Long id = ticketIn(TicketStatus.OPEN);
+
+        // changed_by 超過欄位長度，讓歷程寫入失敗
+        assertThatThrownBy(() -> service.transitionWithoutPermissionCheck(
+                id, TicketStatus.ASSIGNED, null, "x".repeat(256)))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThat(publisher.events).isEmpty();
+        assertThat(ticketRepository.findById(id).orElseThrow().getStatus()).isEqualTo(TicketStatus.OPEN);
+    }
+
+    @Test
+    void illegalTransition_publishesNothing() {
+        Long id = ticketIn(TicketStatus.CLOSED);
+
+        assertThatThrownBy(() -> service.transitionWithoutPermissionCheck(
+                id, TicketStatus.ASSIGNED, null, "engineer_a"))
+                .isInstanceOf(com.smartticket.ticket.exception.BusinessException.class);
+
+        assertThat(publisher.events).isEmpty();
+    }
+
+    /** 外層交易之後才回滾（呼叫端自己的交易）：事件不得送出。 */
+    @Test
+    void outerTransactionRollback_publishesNothing() {
+        Long id = ticketIn(TicketStatus.OPEN);
+
+        transactionTemplate.executeWithoutResult(status -> {
+            service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "SYSTEM");
+            status.setRollbackOnly();
+        });
+
+        assertThat(publisher.events).isEmpty();
+        assertThat(ticketRepository.findById(id).orElseThrow().getStatus()).isEqualTo(TicketStatus.OPEN);
+    }
+
+    private Long ticketIn(TicketStatus status) {
+        Ticket ticket = new Ticket();
+        ticket.setTitle("測試工單");
+        ticket.setPriority(Priority.P2);
+        ticket.setRequesterId("requester-under-test");
+        ticket.setStatus(status);
+        ticket.setCreatedAt(NOW.minusHours(2));
+        return ticketRepository.save(ticket).getId();
+    }
+
+    /** 記錄事件的 Publisher，並可指定發布時丟出例外。 */
+    static class RecordingPublisher implements TicketEventPublisher {
+
+        final List<TicketStatusChangedEvent> events = new CopyOnWriteArrayList<>();
+        volatile String statusSeenByOtherConnection;
+        volatile Integer historyCountSeenByOtherConnection;
+        private volatile RuntimeException failure;
+        private final JdbcTemplate jdbcTemplate;
+
+        RecordingPublisher(JdbcTemplate jdbcTemplate) {
+            this.jdbcTemplate = jdbcTemplate;
+        }
+
+        void reset() {
+            events.clear();
+            failure = null;
+            statusSeenByOtherConnection = null;
+            historyCountSeenByOtherConnection = null;
+        }
+
+        void failWith(RuntimeException ex) {
+            failure = ex;
+        }
+
+        @Override
+        public void publish(TicketStatusChangedEvent event) {
+            // 另一條執行緒會取得另一條連線，只讀得到已 commit 的資料
+            try {
+                CompletableFuture<String> status = CompletableFuture.supplyAsync(() -> jdbcTemplate.queryForObject(
+                        "SELECT status FROM tickets WHERE id = ?", String.class, event.ticketId()));
+                CompletableFuture<Integer> count = CompletableFuture.supplyAsync(() -> jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM status_transitions WHERE ticket_id = ?", Integer.class,
+                        event.ticketId()));
+                statusSeenByOtherConnection = status.get(10, TimeUnit.SECONDS);
+                historyCountSeenByOtherConnection = count.get(10, TimeUnit.SECONDS);
+            } catch (InterruptedException | ExecutionException | java.util.concurrent.TimeoutException ex) {
+                throw new IllegalStateException(ex);
+            }
+            if (failure != null) {
+                throw failure;
+            }
+            events.add(event);
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class RecordingConfig {
+
+        @Bean
+        @Primary
+        RecordingPublisher recordingPublisher(JdbcTemplate jdbcTemplate) {
+            return new RecordingPublisher(jdbcTemplate);
+        }
+    }
+}

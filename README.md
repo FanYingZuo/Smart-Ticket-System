@@ -8,7 +8,8 @@
 |---|---|---|
 | ticket-service | 工單生命週期、狀態機、SLA 計時 | 8081 |
 | kb-service | 知識庫文章管理 | 8082 |
-| MySQL 8.0 | 關聯式資料庫（ticket_db、kb_db、keycloak_db） | 3306 |
+| notification-service | 消費工單狀態轉移事件，寫入通知歷程（見「異步通知」） | 8083 |
+| MySQL 8.0 | 關聯式資料庫（ticket_db、kb_db、keycloak_db、notification_db） | 3306 |
 | RabbitMQ 4.4 | 訊息佇列（含管理介面） | 5672（AMQP）、15672（管理介面） |
 | Chroma 1.5 | 向量資料庫（知識庫向量索引） | 8000 |
 | Keycloak 26.8 | 身分提供者（登入、發放 Token、角色管理） | 8080 |
@@ -28,7 +29,8 @@
    | `MYSQL_ROOT_PASSWORD` | MySQL root 密碼 |
    | `DB_APP_PASSWORD` | MySQL 業務服務帳號 `app` 的密碼 |
    | `KEYCLOAK_DB_PASSWORD` | MySQL 的 Keycloak 專屬帳號 `keycloak` 的密碼 |
-   | `RABBITMQ_PASSWORD` | RabbitMQ 使用者 `app` 的密碼 |
+   | `NOTIFICATION_DB_PASSWORD` | MySQL 的 notification-service 專屬帳號 `notification` 的密碼（只授權 `notification_db`） |
+   | `RABBITMQ_PASSWORD` | RabbitMQ 使用者 `app` 的密碼（ticket-service、notification-service 連線也使用此值） |
    | `KEYCLOAK_ADMIN_PASSWORD` | Keycloak 初始管理員 `admin` 的密碼 |
    | `KEYCLOAK_TEST_EMPLOYEE_PASSWORD` | 測試帳號 `test-employee`（`EMPLOYEE`）的密碼 |
    | `KEYCLOAK_TEST_ENGINEER_PASSWORD` | 測試帳號 `test-engineer`（`ENGINEER`）的密碼 |
@@ -53,6 +55,7 @@
 
 - ticket-service 健康檢查：http://localhost:8081/actuator/health
 - kb-service 健康檢查：http://localhost:8082/actuator/health
+- notification-service 健康檢查：http://localhost:8083/actuator/health
 - RabbitMQ 管理介面：http://localhost:15672（帳號 `app`，密碼見 `.env` 的 `RABBITMQ_PASSWORD`）
 - Keycloak 管理主控台：http://localhost:8080/admin（帳號 `admin`，密碼見 `.env` 的 `KEYCLOAK_ADMIN_PASSWORD`）
 - Chroma 心跳檢查：http://localhost:8000/api/v2/heartbeat
@@ -69,6 +72,35 @@ docker compose up -d
 ```
 
 腳本使用 `IF NOT EXISTS`，重複執行不會影響既有的資料庫與帳號。在 Windows 的 Git Bash 執行時，容器內路徑會被自動改寫成 Windows 路徑而失敗，請在該行前加上 `MSYS_NO_PATHCONV=1`，或改用 PowerShell 執行。
+
+### 加入 notification-service 之前就啟動過的環境
+
+`mysql-data` Volume 已存在時不會重跑 `init-db/`，`notification_db` 與 `notification` 帳號不會自動建立。先在 `.env` 補上 `NOTIFICATION_DB_PASSWORD`，再依上一節的步驟手動執行一次 `01-create-databases.sh`，然後 `docker compose up -d --build`。
+
+## 異步通知
+
+工單狀態轉移成功後，ticket-service 發布一則事件到 RabbitMQ，notification-service 消費後寫入通知歷程（`notification_db` 的 `notification_histories`）。通知不阻塞轉移的主交易（architecture.md 4）。
+
+- **發布時機**：轉移的資料庫交易**提交成功之後**才發布；回滾（例如併發衝突、資料不一致）不發布。發布失敗（例如 RabbitMQ 連不上）只在 ticket-service 記一筆 `ERROR`，轉移照常成功、不回滾，該筆通知不會補送。連不上 RabbitMQ 時最多多等 3 秒（`spring.rabbitmq.connection-timeout`）。
+- **事件內容**（JSON，不含 Token 或其他敏感資料）：`eventId`（UUID）、`ticketId`、`fromStatus`、`toStatus`、`changedBy`、`changedAt`（Asia/Taipei 當地時間）、`requestId`。訊息同時帶 `X-Request-Id` header。
+- **佇列拓樸**（宣告式，主佇列與死信佇列皆 durable）：
+
+  | 名稱 | 類型 | 說明 |
+  |---|---|---|
+  | `ticket.events` | topic exchange | ticket-service 發布；routing key `ticket.status.changed`（exchange 由兩個服務都宣告，內容相同） |
+  | `notification.ticket-status-changed` | queue | notification-service 的主佇列，由 notification-service 宣告；設有 `x-dead-letter-exchange` |
+  | `ticket.events.dlx` | direct exchange | 死信 exchange，routing key `notification.ticket-status-changed.dead` |
+  | `notification.ticket-status-changed.dlq` | queue | 死信佇列：保存消費失敗的訊息 |
+
+- **消費失敗的處理**：
+  1. 處理失敗（例如資料庫暫時無法使用）時，消費者在本地重試 3 次，間隔遞增（1s、2s、4s），共最多處理 4 次。
+  2. 仍失敗就不放回原佇列，改送死信佇列。原訊息內容不變，另加 header：`x-failure-reason`（失敗原因，本系統自訂文字）、`x-failure-type`（例外類別名稱）、`x-failed-at`（Asia/Taipei 時間）。不放例外原文與堆疊，避免夾帶敏感資料。若送往死信 exchange 失敗，改以 reject（不放回）交由 broker 轉入死信佇列（仍不遺失，只缺失敗原因 header）。
+  3. 訊息無法解析（不是合法 JSON、缺少必要欄位）是毒訊息，不重試，第一次失敗就進死信佇列。
+  4. 死信佇列的訊息**不會自動重放**；用 RabbitMQ 管理介面查看，處理原因後由人工決定是否重新發布。
+  - 重試次數與間隔可由環境變數 / 設定調整：`notification.retry.max-retries`（預設 3）、`initial-interval`（預設 `1s`）、`multiplier`（預設 `2.0`）、`max-interval`（預設 `10s`）。
+- **冪等**：以 `eventId` 判斷，同一個事件重複投遞只寫入一筆通知歷程（資料表對 `event_id` 有唯一鍵）。
+- **request id**：消費時把事件內的 `requestId`（沒有則取訊息 header，再沒有就產生新的）放入 log 的 MDC，該則訊息處理期間每行 log 都帶同一個 id，可用 `find-log.ps1` 查詢（見「日誌」）。
+- **已知限制**：ticket-service 只宣告 exchange、不宣告佇列；notification-service 第一次啟動並宣告佇列之前發布的事件，因為沒有佇列可綁定而被 RabbitMQ 丟棄。未啟用 publisher confirm，無法偵測 broker 收到後遺失的情況。
 
 ## 身分驗證
 
@@ -239,7 +271,7 @@ Token 有效期限很短（Keycloak 預設 5 分鐘），過期後重新取得�
 
 ## 日誌
 
-目前適用於 ticket-service 與 kb-service。log 除了輸出到 console（`docker compose logs`），也寫成檔案並保存在 Docker Volume，容器重建後仍保留。
+適用於 ticket-service、kb-service 與 notification-service（notification-service 沒有業務 HTTP API，request id 來自消費的事件，見「異步通知」）。log 除了輸出到 console（`docker compose logs`），也寫成檔案並保存在 Docker Volume，容器重建後仍保留。
 
 ### 用 request id 查詢
 
@@ -249,7 +281,7 @@ Token 有效期限很短（Keycloak 預設 5 分鐘），過期後重新取得�
 powershell -ExecutionPolicy Bypass -File .\scripts\find-log.ps1 <request id>
 ```
 
-- 同時搜尋兩個服務的一般層與重要層（含已輪替的舊檔），列出完整紀錄與堆疊，並標示服務、層級與檔名。重要紀錄兩層各有一份，會列出兩次。
+- 同時搜尋三個服務的一般層與重要層（含已輪替的舊檔），列出完整紀錄與堆疊，並標示服務、層級與檔名。重要紀錄兩層各有一份，會列出兩次。
 - request id 須完全相同（區分大小寫；查 `abc` 不會列出 `abc-1`）。
 - 服務容器停止時也能查詢。腳本會用服務的映像檔啟動唯讀、不連網路、用完即移除的臨時容器讀取 Volume，所以需要 Docker 正在執行，且映像檔仍存在（`docker compose build` 可重建）。
 - 結束代碼：`0` 找到紀錄；`1` 全部讀取成功但查無紀錄；`2` 參數錯誤，或 Docker 未啟動、Volume／檔案讀取失敗等，此時結果不完整，不能當作查無紀錄。
@@ -266,7 +298,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\find-log.ps1 <request id>
 - 每天輪替一次，單一檔案寫滿時也會輪替（單檔大小為上限的十分之一，最多 10 MB）。舊檔名稱如 `general.2026-12-01.0.log`。
 - 超過保留天數，或總大小（含使用中的檔案）超過上限時，刪除最舊的檔案。服務啟動時、每次輪替時與之後每小時各清理一次。已刪除的紀錄查不到。
 - 使用中的檔案如果超過保留天數都沒有新紀錄，服務啟動時或每小時檢查時會清空重開。
-- 每個服務固定寫在 log 根目錄下以服務名為名的子目錄（`ticket-service/`、`kb-service/`），共用根目錄也不會寫到或清掉彼此的檔案。
+- 每個服務固定寫在 log 根目錄下以服務名為名的子目錄（`ticket-service/`、`kb-service/`、`notification-service/`），共用根目錄也不會寫到或清掉彼此的檔案。
 
 ### 設定
 
@@ -278,9 +310,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\find-log.ps1 <request id>
 
 - `LOG_DIR` 請使用專門放本系統 log 的目錄：服務會刪除各服務子目錄內過期或超量的 `general*.log`、`important*.log`，不要在裡面放其他需要保留的檔案。
 - 測試時服務的 log 固定寫到各模組的 `target/test-logs` 底下，不受 `LOG_DIR` 影響（由 `src/test/resources/config/application.properties` 指定）；清理規則的測試另用 JUnit 建立的獨立暫存目錄。測試不會寫入或清理上述預設目錄。
-- Docker Compose：兩個大小設定同時套用到兩個服務（上限仍各自計算），可寫在 `.env` 或啟動前設定在 shell，修改後執行 `docker compose up -d` 才會生效。
+- Docker Compose：兩個大小設定同時套用到三個服務（上限仍各自計算），可寫在 `.env` 或啟動前設定在 shell，修改後執行 `docker compose up -d` 才會生效。
 - 保留天數固定，沒有設定項。大小設定格式錯誤或小於 `10KB` 時，服務會啟動失敗。
-- 兩個 Volume 的名稱固定為 `smart-ticket-ticket-logs`、`smart-ticket-kb-logs`。
+- 三個 Volume 的名稱固定為 `smart-ticket-ticket-logs`、`smart-ticket-kb-logs`、`smart-ticket-notification-logs`。
 
 ### 已知限制
 
@@ -318,6 +350,10 @@ docker compose down -v
 │   ├── Dockerfile
 │   ├── pom.xml
 │   └── src/
+├── notification-service/    # 異步通知服務（消費工單事件）
+│   ├── Dockerfile
+│   ├── pom.xml
+│   └── src/
 └── docs/                    # 規格文件（architecture.md 等）
 ```
 
@@ -327,5 +363,6 @@ docker compose down -v
 - Spring Data JPA + MySQL 8.0
 - Spring Boot Actuator（健康檢查）
 - Spring Security OAuth2 Resource Server（驗證 Keycloak 的 JWT）
+- Spring AMQP（RabbitMQ 事件發布與消費、重試與死信佇列）
 - Docker + Docker Compose（multi-stage build）
 - Lombok

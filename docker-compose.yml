@@ -6,6 +6,8 @@ services:
       DB_APP_PASSWORD: "${DB_APP_PASSWORD:?請在 .env 設定 DB_APP_PASSWORD，不可為空}"
       # init-db 腳本用來建立 Keycloak 專屬帳號 keycloak（只授權 keycloak_db）
       KEYCLOAK_DB_PASSWORD: "${KEYCLOAK_DB_PASSWORD:?請在 .env 設定 KEYCLOAK_DB_PASSWORD，不可為空}"
+      # init-db 腳本用來建立 notification-service 專屬帳號 notification（只授權 notification_db）
+      NOTIFICATION_DB_PASSWORD: "${NOTIFICATION_DB_PASSWORD:?請在 .env 設定 NOTIFICATION_DB_PASSWORD，不可為空}"
     ports:
       - "3306:3306"
     volumes:
@@ -36,6 +38,9 @@ services:
       KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/smart-ticket/protocol/openid-connect/certs
       SPRING_DATASOURCE_USERNAME: app
       SPRING_DATASOURCE_PASSWORD: "${DB_APP_PASSWORD:?請在 .env 設定 DB_APP_PASSWORD，不可為空}"
+      # 狀態轉移提交後發布事件到 RabbitMQ。刻意不 depends_on rabbitmq：RabbitMQ 不可用時只記 ERROR，轉移照常成功。
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PASSWORD: "${RABBITMQ_PASSWORD:?請在 .env 設定 RABBITMQ_PASSWORD，不可為空}"
       # log 根目錄；服務固定寫在其下以服務名為名的子目錄（例如 /var/log/smart-ticket/ticket-service）
       LOG_DIR: /var/log/smart-ticket
       # 各層大小上限（每個服務各自計算）；保留天數固定，見 README「日誌」
@@ -73,6 +78,37 @@ services:
       - kb-logs:/var/log/smart-ticket
     depends_on:
       mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  notification-service:
+    image: smart-ticket/notification-service:local
+    build:
+      context: .
+      dockerfile: notification-service/Dockerfile
+    ports:
+      - "8083:8080"
+    environment:
+      # 專屬資料庫與帳號 notification（見 init-db），與業務服務的 app 帳號分開
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/notification_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Taipei
+      SPRING_DATASOURCE_USERNAME: notification
+      SPRING_DATASOURCE_PASSWORD: "${NOTIFICATION_DB_PASSWORD:?請在 .env 設定 NOTIFICATION_DB_PASSWORD，不可為空}"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PASSWORD: "${RABBITMQ_PASSWORD:?請在 .env 設定 RABBITMQ_PASSWORD，不可為空}"
+      LOG_DIR: /var/log/smart-ticket
+      LOG_GENERAL_MAX_SIZE: "${LOG_GENERAL_MAX_SIZE:-500MB}"
+      LOG_IMPORTANT_MAX_SIZE: "${LOG_IMPORTANT_MAX_SIZE:-200MB}"
+    volumes:
+      - notification-logs:/var/log/smart-ticket
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
@@ -175,3 +211,5 @@ volumes:
     name: smart-ticket-ticket-logs
   kb-logs:
     name: smart-ticket-kb-logs
+  notification-logs:
+    name: smart-ticket-notification-logs
