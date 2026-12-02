@@ -51,7 +51,7 @@
 - [x] 第三方登入（GitHub、Google）
 - [x] RabbitMQ 異步通知流程，含消費失敗處理策略（死信佇列）
 - [x] 系統自動分派邏輯（規則式備援先行）
-- [ ] 建單 API（`POST /api/tickets`，見 architecture.md 9.1）：同一交易內存單並呼叫 `AutoAssignmentService.assign()`，含 SLA due time 與驗證
+- [x] 建單 API（`POST /api/tickets`，見 architecture.md 9.1）：同一交易內存單並呼叫 `AutoAssignmentService.assign()`，含 SLA due time 與驗證
 
 ### AI 整合（11/30–12/6）
 - [ ] Spring AI：Chat、PromptTemplate、Structured Output（TicketTriage）、Function Calling

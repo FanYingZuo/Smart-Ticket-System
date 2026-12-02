@@ -4,6 +4,28 @@
 
 ---
 
+## 2026-12-03（四）討論記錄 #26
+
+**本次完成（/dispatch）：建單 API `POST /api/tickets`**
+- 使用者定案 body：`title`（必填、≤255）、`description`（選填、≤5000）、`priority`（必填，P1／P2／P3）、`category`（選填、≤255）；`requester_id` 取自 Token 的 `sub`，body 不接受 requester_id、status、createdAt 等欄位（規格原本未寫，尚未寫入 `docs/architecture.md`）
+- ticket-service 新增 `TicketCreationService`（`@Transactional`：以 `SlaCalculatorProvider` 算 due time、存單、同交易呼叫 `AutoAssignmentService.assign()`；組別無工程師時維持 Open 且不回滾）、`CreateTicketRequest`、`TicketCreateAccessInterceptor`／`TicketCreateWebConfig`（多業務角色 403 發生在 body 驗證之前）、`TicketController.create`（201，回 `TicketResponse`）
+- Token 缺少 `sub` 或 `sub` 超過 36 字元回 403（規格未明說，保守處理）
+- tester（JDK 17，`mvn -q test`）通過：ticket-service 737、kb-service 82、notification-service 64 項
+- reviewer 無阻擋問題
+
+**審查意見，本次保留：**
+- `category` 為空字串或空白時原樣存入，分派落到預設組別：規格未規定、行為正確；日後依 category 篩選或統計時可能出現空字串與 NULL 兩種「無分類」
+- 攔截器丟出的 403 是否經 4.2 的錯誤 log 與 request id，測試未直接斷言 log 行
+
+**已知限制：** 建單本身不發布事件，只有自動分派成功時才發布既有的 OPEN→ASSIGNED 事件；回應不含 due time（既有 DTO 沒有該欄位）；AI 分類尚未接入，priority 由請求提供
+
+**未決事項：**
+- 停班長度沒有上限（見 #較早紀錄），仍未決定
+- 本機已安裝 JDK 17（上一則記錄的 JDK 21 已不適用），專案根 pom 沒有 jacoco，覆蓋率工具與目標尚未設定
+- 休假日與補班日實際日期、Jev 相關項目仍待處理
+
+---
+
 ## 2026-12-02（三）討論記錄 #25
 
 **本次完成（/dispatch）：系統自動分派邏輯（規則式備援）＋啟動時補分派**
