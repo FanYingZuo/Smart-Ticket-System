@@ -1,6 +1,6 @@
 # 進度表 — 智慧 IT 服務工單系統
 
-> 最後更新：2026-12-03
+> 最後更新：2026-12-04
 > 標記 `【人工】` 的項目需要使用者本人操作（帳號、金鑰、外部服務），`/dispatch` 會跳過。
 > 目標日期（自訂，不依賴任何外部審查節點）：骨架完成 11/15、主功能與 AI 整合完成 12/10、最終交付 12/20
 
@@ -56,7 +56,10 @@
 ### AI 整合（11/30–12/6）（目前階段）
 - [x] Spring AI：Chat、PromptTemplate、Structured Output（TicketTriage）（ai-assist-service，OpenAI）
 - [x] Spring AI：Function Calling
-- [ ] Chroma RAG：文件入庫、檢索問答、來源引用
+- [ ] Chroma RAG (a)：kb-service 文章 CRUD API（見 architecture.md 9.2、4.1）
+- [ ] Chroma RAG (b)：文章寫入 Chroma 與檢索 API，含索引同步與補索引機制（見 architecture.md 5.1）
+- [ ] Chroma RAG (c)：問答 `POST /api/assistant/ask` 與來源引用（見 architecture.md 5.1）
+- [ ] Chroma RAG (d)：相似歷史工單混合檢索，僅 `ENGINEER`、`ADMIN` 可引用（見 architecture.md 5.1；排在 (c) 之後）
 - [ ] Jev 分派決策整合，含降級路徑與型別檢查
 - [ ] Jev 工單打分（難度、緊急、影響）：含範圍檢查、失敗處理與清單排序，排在分派決策與降級路徑之後（見 architecture.md 5.3）
 
