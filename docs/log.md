@@ -4,7 +4,44 @@
 
 ---
 
-## 2026-12-04（五）討論記錄 #29
+## 2026-12-04（五）討論記錄 #32
+
+**本次完成（只改文件，沒有改程式）：定案 Jev 訊息的事件 id 與佇列名稱**
+- 使用者詢問 `/dispatch` 為何一直卡住：排在前面的 Chroma RAG (b)、Jev (a) 在文件中都還有「實作前須定案」的空白，依 CLAUDE.md 必須停下來問；本次改以選擇題一次問完
+- 5.2 定案：兩種訊息比照狀態轉移事件，各帶 `eventId`（UUID，同時設為 AMQP messageId），並列出完整欄位
+- 5.2 定案：佇列沿用 notification-service 的命名。ai-assist-service 消費 `ticket.created` 用 `ai-assist.ticket-created`；ticket-service 消費 `ticket.jev.result` 用 `ticket.jev-result`；死信 key 加 `.dead`、死信佇列加 `.dlq`，共用 `ticket.events.dlx`
+- 使用者同意先把文件定案（含 #31 的修改）獨立 commit，再派工 Jev (a)
+- #31 列的未決事項中，佇列名稱、eventId、文件未 commit 三項已於本次解決
+- architecture.md 第 10 節新增一行
+
+**未決事項：**
+- 佇列由消費端宣告，發布端只宣告 exchange（與 notification-service 相同）。因此在 ai-assist-service 完成 Jev (b) 並宣告佇列之前，「工單已建立」事件沒有綁定的佇列，會被 RabbitMQ 直接丟棄
+- Chroma RAG (b) 仍有三項待定：搜尋 API 的路徑與格式、補索引的觸發方式與權限、刪除文章時索引刪除失敗的處理；派工前須先定案
+- progress.md 的排序：RAG (c)(d)、Jev (c) 是否延後，仍待使用者決定（沿自 #31）
+
+---
+
+## 2026-12-04（五）討論記錄 #31
+
+**本次完成（只改文件，沒有改程式）：定案 Jev (a) 訊息格式，勾選 RabbitMQ 項目，整理紀錄編號**
+- 使用者同意先做 Jev (a)，本次尚未派工（沒有執行 `/dispatch`）
+- 5.2 定案：「工單已建立」routing key 為 `ticket.created`，「Jev 判斷結果」為 `ticket.jev.result`，沿用既有 topic exchange
+- 5.2 定案：JSON 欄位用 camelCase；分數由 ai-assist-service 換算成 1.00～5.00 後才送出；ticket-service 遇到超出範圍的分數，該項存 `NULL` 並記 WARN，其餘欄位照常寫入（5.3 同步調整）
+- 第 7 節「RabbitMQ 消費失敗處理策略」改為已勾選，依 2026-12-02 紀錄 #24 的使用者定案與已實作的 notification-service
+- architecture.md 第 10 節新增本次變更一行
+- 紀錄編號：定案 Jev 職責的那則由 #29 改為 #30，內容未改
+- 以下兩項已完成，未在舊紀錄上改動：`.env.example` 的 `JEV_API_KEY`（commit `10523fb`）、`TicketTriageServiceOpenAiIT.java` 納入版控（commit `a14b1ba`）
+
+**未決事項：**
+- 佇列名稱（ai-assist-service 消費事件的佇列、ticket-service 消費結果的佇列）尚未定義；若要照 notification-service 的命名規則，須使用者確認後寫入 5.2
+- 5.2 日誌規定要記「事件 id」，但事件欄位沒有列出 eventId，須確認是否新增
+- progress.md 的排序未調整：RAG (c)(d)、Jev (c) 是否延後，待使用者決定
+- Jev (a) 尚未派工；派工時須指定 `/dispatch Jev (a)`，否則總管會挑到 Chroma RAG (b)
+- 文件修改尚未 commit，待使用者確認後再收尾
+
+---
+
+## 2026-12-04（五）討論記錄 #30
 
 **本次完成（只改文件，沒有改程式）：定案 Jev 職責，解決 5.2 與 6.3 的矛盾**
 - 使用者定案 Jev 做：工單打分（5.3）、問答把關（新增 5.4）、主管介入標記、資安事件標記；不做：選組與改派（列為日後可擴充）、疑似重複、優先級複核、挑工程師、結案確認

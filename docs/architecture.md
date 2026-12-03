@@ -199,12 +199,23 @@
 - **判定門檻**：`noul` 機率 ≥ 0.7 存 `true`，< 0.7 存 `false`；門檻寫在 ai-assist-service 設定檔，可調整。
 - **呼叫方式**：`POST https://api.typesafe.ai/v1/systemone`，Header `Authorization: Bearer <API_KEY>`、`Content-Type: application/json`。金鑰只走環境變數 `JEV_API_KEY`。例外標記的兩題與 5.3 的三題放在同一個請求，每張工單呼叫一次。
 - **流程（非同步，不卡住建單，見 6.3）：**
-  1. ticket-service 建單交易提交後，在現有 exchange 發布「工單已建立」事件（新的 routing key），內容為工單 id、title、description、priority、category 與 request id。發布方式沿用狀態轉移事件：提交後才發、發布失敗只記 `ERROR`，不讓建單失敗。分派結果（含組別內沒有工程師而維持 Open）不影響是否發布。
+  1. ticket-service 建單交易提交後，在現有 exchange 發布「工單已建立」事件（routing key 為 `ticket.created`），內容為工單 id、title、description、priority、category 與 request id。發布方式沿用狀態轉移事件：提交後才發、發布失敗只記 `ERROR`，不讓建單失敗。分派結果（含組別內沒有工程師而維持 Open）不影響是否發布。
   2. ai-assist-service 以自己的佇列消費此事件，呼叫 Jev，做型別與範圍檢查（見 6.3）。
-  3. ai-assist-service 將結果發成一則「Jev 判斷結果」訊息（新的 routing key）：工單 id、兩個標記、三個分數，判斷失敗的項目為 `null`。
+  3. ai-assist-service 將結果發成一則「Jev 判斷結果」訊息（routing key 為 `ticket.jev.result`）：工單 id、兩個標記、三個分數，判斷失敗的項目為 `null`。
   4. ticket-service 消費結果訊息，寫入 `tickets` 的標記與分數欄位（8.1）。
 - **寫入規則**：結果寫入只更新 Jev 欄位，不經狀態機、不寫轉移歷程、不遞增 `version`，避免與使用者的狀態轉移互相造成樂觀鎖衝突。找不到工單時丟棄訊息並記 `WARN`。重複收到同一張工單的結果時直接覆寫（結果相同，冪等）。
 - **服務間身分**：兩段都經 RabbitMQ，ai-assist-service 不需要呼叫 ticket-service 的 HTTP API，因此不需要服務帳號或新角色。訊息帶 `X-Request-Id` header，沿用建單請求的 request id（4.2）。
+- **訊息格式（2026-12-04 定案）**：JSON 欄位名稱使用 camelCase，與 9.1 的回應欄位一致。分數由 ai-assist-service 換算成 1.00～5.00 後才送出，無法換算者為 `null`。ticket-service 收到超出 1.00～5.00 的分數時，該項存 `NULL` 並記 `WARN`，其餘欄位照常寫入。
+- **事件 id 與欄位（2026-12-04 定案）**：兩種訊息比照狀態轉移事件，各帶自己的 `eventId`（UUID），同時設為 AMQP `messageId`；兩者以 `X-Request-Id` header 串接。
+  - 「工單已建立」：`eventId`、`ticketId`、`title`、`description`、`priority`、`category`、`requestId`。
+  - 「Jev 判斷結果」：`eventId`、`ticketId`、`needsEscalation`、`securityIncident`、`difficultyScore`、`urgencyScore`、`impactScore`；判斷失敗的項目為 `null`。
+- **佇列（2026-12-04 定案，沿用 notification-service 的命名）**：各消費端宣告自己的佇列、綁定與死信佇列，發布端只宣告 exchange；死信 exchange 共用 `ticket.events.dlx`（direct）。
+
+  | 消費端 | routing key | 佇列 | 死信 routing key | 死信佇列 |
+  |---|---|---|---|---|
+  | ai-assist-service | `ticket.created` | `ai-assist.ticket-created` | `ai-assist.ticket-created.dead` | `ai-assist.ticket-created.dlq` |
+  | ticket-service | `ticket.jev.result` | `ticket.jev-result` | `ticket.jev-result.dead` | `ticket.jev-result.dlq` |
+
 - **失敗處理**：
   - Jev 逾時、回傳錯誤或某題缺漏、型別不符、超出範圍：該項存 `null`（`null` 表示「未判斷」，不等於「否」），記一筆 Jev 降級事件（4.2 重要層），結果訊息照常送出；不重試 Jev，也不用規則推算。
   - 訊息消費失敗（例如資料庫錯誤）：沿用現有的死信佇列策略。
@@ -253,7 +264,7 @@
 | 5 | 原因不明或需要外部廠商支援 | 工作完全停擺，不能等 | 多個部門或全公司受影響 |
 
 - **呼叫方式**：三題與 5.2 例外標記的兩題放在同一個請求。由 ai-assist-service 呼叫 Jev，結果經 RabbitMQ 交由 ticket-service 寫入工單（流程與寫入規則見 5.2、8.1）。
-- **分數格式**：儲存為 1.00～5.00，可帶小數。`Score` 題型的實際請求與回應格式尚未實測；若回傳刻度不是 1～5，換算後再存。
+- **分數格式**：儲存為 1.00～5.00，可帶小數。`Score` 題型的實際請求與回應格式尚未實測；若回傳刻度不是 1～5，由 ai-assist-service 換算後再送出（見 5.2 訊息格式）。
 - **用途**：只供顯示與工單清單排序，沒有分數的工單排在最後。分數不影響優先級、SLA、分派與通知；緊急程度不取代 P1～P3，影響範圍不取代主管介入判斷。
 - **可見範圍**：只有 `ENGINEER`、`ADMIN` 看得到分數（見 4.1）。
 - **失敗處理**：Jev 逾時、回傳錯誤，或某個分數缺漏、超出範圍時，該分數存 `NULL` 並記錄事件；不用規則推算分數，也不影響建單與分派。
@@ -304,7 +315,7 @@
 
 - [ ] Jev 的 API 金鑰取得與實際可用性，需要實測確認
 - [ ] 在工單資料上的分派準確率與延遲，需自行量測記錄
-- [ ] RabbitMQ 消費失敗處理策略（死信佇列 / 重試上限）尚未決定
+- [x] RabbitMQ 消費失敗處理策略：已定案（2026-12-02）重試 3 次後進死信佇列，已於 notification-service 實作（見 docs/log.md 2026-12-02 紀錄 #24）
 - [x] 工作日曆計算：已定案（2026-11-30）以 `java.time` 手刻，跳過週末；年度休假日與補班日以設定檔維護，臨時停班以 `work_closures` 表與管理 API 登記（見 3.3）
 - [x] 重開工單是否重算 SLA：已定案（2026-11-29）不重算，再次 Resolved 時重新判定（見 3.2、6.1）
 - [x] 停表分鐘（`paused_minutes`）：已定案（2026-11-30）以工作時間分鐘換算，與解決時限基準一致（見 3.3、8.1）
@@ -494,3 +505,5 @@ articles
 | 2026-12-03 | 定案轉派權限：負責工程師與 `ADMIN` 可將 Assigned、Pending 的工單轉到另一組（4.1） |
 | 2026-12-04 | 定案 RAG 分工、embedding 模型、問答端點、索引失敗處理、來源引用與歷史工單權限（5.1），文章 API 欄位、回應與分頁（9.2），新增 `ARTICLE_NOT_FOUND`（9.3）；列出待定細節（第 7 節） |
 | 2026-12-04 | 定案 Jev 職責：不參與選組與改派，只做例外標記（主管介入、資安事件，門檻 0.7，只標記不通知）、工單打分與問答把關；建單後經 RabbitMQ 非同步觸發與寫回，不需服務帳號；`tickets` 新增 `needs_escalation`、`security_incident`；問答由 Jev 判斷是否找不到，失敗退回相關度門檻（第 1、2、3.4、4、4.1、5.1、5.2、5.3、新增 5.4、6.3、第 7 節、8.1、9.1） |
+| 2026-12-04 | 定案 Jev 結果訊息格式：routing key 為 `ticket.created`、`ticket.jev.result`，JSON 欄位用 camelCase，分數由 ai-assist-service 換算後送出，超出範圍的分數存 `NULL` 並記 WARN（5.2、5.3）；第 7 節勾選 RabbitMQ 消費失敗策略 |
+| 2026-12-04 | 定案 Jev 兩種訊息帶 `eventId` 並列出完整欄位，定案兩個消費佇列與死信佇列名稱（沿用 notification-service 的命名）（5.2） |
