@@ -4,6 +4,31 @@
 
 ---
 
+## 2026-12-04（五）討論記錄 #29
+
+**本次完成（/dispatch）：Chroma RAG (a)：kb-service 文章 CRUD API**
+- 先定案 RAG 分工與文章 API 細節並寫入 architecture.md（5.1、7、9.2、9.3），progress.md 的 Chroma RAG 拆成 (a)–(d)（commit `6bfe712`）
+- `POST／GET／PUT／DELETE /api/articles`：權限依 4.1（多業務角色與無業務角色回 403），回應 DTO，錯誤格式與 log 依 9.3、4.2
+- 規格未寫、實作時決定（尚未寫入 architecture.md）：可排序欄位 id／title／category／createdAt／updatedAt，預設 createdAt 由新到舊；新增回 201；清單每筆回完整 content；title、content 全空白回 400；category 空白存 null，查詢參數 `category=` 空白回 400；PUT 內容相同時 updatedAt 不變
+- tester（JDK 17，`mvn -q test`）通過：ticket-service 746、kb-service 138、notification-service 64、ai-assist-service 25 項。第一次執行時 `TicketAssignApiTest` 9 項錯誤（執行中途停頓近兩小時，研判電腦睡眠使 H2 記憶體資料庫消失，屬推論），未改程式重跑全數通過
+- reviewer 沒有必須修正的項目
+
+**審查建議，本次保留（規格未定或超出本次範圍）：**
+- `data.sql` 以 `INSERT IGNORE` 固定插入 id 1–5 且每次啟動執行，刪除的種子文章重啟後會復活；做索引 (b) 前須定案
+- `Article` 沒有版本欄位：併發更新後寫者覆蓋，更新途中被刪除可能回 500；9.3 未定義文章的併發錯誤碼
+- POST／PUT 帶不支援的 `Accept` 時，資料已寫入卻回 406，重試會產生重複文章
+- 測試只經由 interceptor 驗權限，未直接測 Service 層檢查；畸形 JSON 與非數字 id 的 log 不含輸入值沒有斷言
+- 請求沒有總大小上限；`@Size` 以 UTF-16 單位計算（emoji 算 2）
+- 文章時間取 JVM 預設時區，容器時區未設定（3.3 的時區規定只寫工單）
+
+**未決事項：**
+- 未啟動 docker compose 對真實 MySQL 驗證中文寫入，也未做健康檢查（僅 H2 測試）
+- README 尚未列文章 API
+- 做 (b) 前須定案：搜尋 API 路徑與格式、補索引的觸發方式與權限、索引刪除失敗的處理（architecture.md 第 7 節）
+- `.env.example` 尚未加 `OPENAI_API_KEY`；`TicketTriageServiceOpenAiIT.java` 仍未納入版控
+
+---
+
 ## 2026-12-03（四）討論記錄 #28
 
 **本次完成：Spring AI Function Calling（`assignTicket`）與轉派 API**

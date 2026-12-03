@@ -36,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Token 驗證（architecture.md 4.1、4.2、9.3）：使用真實內嵌 Tomcat 與正式的 JwtDecoder。
- * kb-service 尚無 controller，通過驗證的 /api 請求回 404。
+ * 角色權限由文章 API 的測試涵蓋；這裡以不存在的 /api 路徑確認通過驗證（回 404）。
  */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -119,7 +119,7 @@ class AuthenticationTest {
     void validToken_passesAuthenticationWithoutSession(CapturedOutput output) throws Exception {
         String token = TestTokens.sign(TestTokens.claims().claim("preferred_username", null).build());
 
-        Exchange exchange = send(output, "/api/articles", "Bearer " + token);
+        Exchange exchange = send(output, "/api/no-such-path", "Bearer " + token);
 
         assertThat(exchange.response().statusCode()).isEqualTo(404);
         assertThat(exchange.response().headers().allValues("set-cookie")).isEmpty();

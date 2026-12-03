@@ -29,7 +29,8 @@ import java.util.Objects;
 
 /**
  * 以 OAuth2 Resource Server 驗證 Keycloak 發出的 JWT（architecture.md 4.1）：不使用 session、不發 Token。
- * 目前只要求「已通過身分驗證」，角色權限判斷尚未實作。
+ * 過濾鏈只要求「已通過身分驗證」；角色權限屬業務規則，由 Service 層依 Token 內容判斷
+ * （見 {@link JwtArticleCaller} 與 ArticleService）。
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)

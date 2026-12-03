@@ -56,7 +56,7 @@
 ### AI 整合（11/30–12/6）（目前階段）
 - [x] Spring AI：Chat、PromptTemplate、Structured Output（TicketTriage）（ai-assist-service，OpenAI）
 - [x] Spring AI：Function Calling
-- [ ] Chroma RAG (a)：kb-service 文章 CRUD API（見 architecture.md 9.2、4.1）
+- [x] Chroma RAG (a)：kb-service 文章 CRUD API（見 architecture.md 9.2、4.1）
 - [ ] Chroma RAG (b)：文章寫入 Chroma 與檢索 API，含索引同步與補索引機制（見 architecture.md 5.1）
 - [ ] Chroma RAG (c)：問答 `POST /api/assistant/ask` 與來源引用（見 architecture.md 5.1）
 - [ ] Chroma RAG (d)：相似歷史工單混合檢索，僅 `ENGINEER`、`ADMIN` 可引用（見 architecture.md 5.1；排在 (c) 之後）

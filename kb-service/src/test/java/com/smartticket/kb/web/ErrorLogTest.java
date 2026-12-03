@@ -49,8 +49,8 @@ import java.util.regex.Pattern;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 錯誤紀錄（architecture.md 4.2）。kb-service 尚無 controller 與 @RestControllerAdvice，
- * 以測試用 controller 驗證框架處理的錯誤。斷言針對整個 console 輸出（涵蓋所有 logger），並使用真實內嵌 Tomcat。
+ * 錯誤紀錄（architecture.md 4.2）。以不受 {@code ApiExceptionHandler} 處理的測試用 controller
+ * 驗證框架處理的錯誤。斷言針對整個 console 輸出（涵蓋所有 logger），並使用真實內嵌 Tomcat。
  * 單一工作執行緒：下一個請求開始處理時，前一個請求的紀錄必定已寫完。
  */
 @SpringBootTest(
