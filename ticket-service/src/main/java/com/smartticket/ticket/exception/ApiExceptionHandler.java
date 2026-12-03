@@ -45,7 +45,7 @@ public class ApiExceptionHandler {
      */
     @ExceptionHandler({OptimisticLockingFailureException.class, PessimisticLockingFailureException.class})
     ResponseEntity<ErrorResponse> handleConcurrentModification(HttpServletRequest request) {
-        String message = "工單同時被其他操作更新，本次轉移未寫入，請重新讀取工單後再試";
+        String message = "工單同時被其他操作更新，本次操作未寫入，請重新讀取工單後再試";
         return respond(request, ErrorCode.CONCURRENT_MODIFICATION, message, null, message);
     }
 

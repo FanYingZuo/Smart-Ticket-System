@@ -1,5 +1,6 @@
 package com.smartticket.ticket.controller;
 
+import com.smartticket.ticket.dto.AssignRequest;
 import com.smartticket.ticket.dto.CreateTicketRequest;
 import com.smartticket.ticket.dto.TicketResponse;
 import com.smartticket.ticket.dto.TransitionRequest;
@@ -7,6 +8,7 @@ import com.smartticket.ticket.entity.Priority;
 import com.smartticket.ticket.entity.TicketStatus;
 import com.smartticket.ticket.security.JwtTicketCaller;
 import com.smartticket.ticket.service.TicketCreationService;
+import com.smartticket.ticket.service.TicketReassignmentService;
 import com.smartticket.ticket.service.TicketTransitionService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +30,7 @@ public class TicketController {
 
     private final TicketTransitionService transitionService;
     private final TicketCreationService creationService;
+    private final TicketReassignmentService reassignmentService;
 
     // 方法名稱與 TicketCreateAccessInterceptor.CREATE_METHOD_NAME 對應；權限在解析 body 前就已檢查
     @PostMapping
@@ -53,5 +56,13 @@ public class TicketController {
                 request.reason(),
                 // 呼叫者身分與操作者名稱都取自 Token（architecture.md 4.1、9.3）；權限由 Service 判斷
                 JwtTicketCaller.from(jwt)));
+    }
+
+    @PutMapping("/{id}/assign")
+    public TicketResponse assign(
+            @PathVariable("id") Long id, @Valid @RequestBody AssignRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
+        return TicketResponse.from(reassignmentService.reassign(
+                id, request.team(), request.reason(), JwtTicketCaller.from(jwt)));
     }
 }

@@ -38,6 +38,13 @@ final class TicketTransitionPermission {
         }
     }
 
+    /** 轉派限負責工程師或管理者；須在檢查工單狀態之前執行，訊息不透露工單內容。 */
+    static void requireCanReassign(Ticket ticket, TicketCaller caller) {
+        if (!caller.isAdmin() && !caller.isAssignedEngineerOf(ticket)) {
+            throw forbidden("沒有權限轉派此工單");
+        }
+    }
+
     private static BusinessException forbidden(String message) {
         return new BusinessException(ErrorCode.FORBIDDEN, message);
     }

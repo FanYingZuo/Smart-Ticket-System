@@ -53,6 +53,11 @@ public record TicketCaller(String userId, String username, Set<String> roles, Lo
         }
     }
 
+    /** 具 ADMIN 角色；多業務角色須另以 requireAtMostOneBusinessRole 擋下。 */
+    boolean isAdmin() {
+        return roles.contains(ADMIN_ROLE);
+    }
+
     /** 開單人：sub 等於工單的 requester_id，與角色無關。 */
     boolean isRequesterOf(Ticket ticket) {
         return userId != null && userId.equals(ticket.getRequesterId());

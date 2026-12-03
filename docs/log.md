@@ -4,6 +4,31 @@
 
 ---
 
+## 2026-12-03（四）討論記錄 #28
+
+**本次完成：Spring AI Function Calling（`assignTicket`）與轉派 API**
+- 使用者定案：負責工程師與 `ADMIN` 可轉派（architecture.md 4.1 已更新）；限 ASSIGNED、PENDING，系統在新組別挑未結案最少者，狀態不變、不重算 SLA，歷程寫入 `status_transitions`；入口為 ai-assist-service 的 REST 對話端點
+- ticket-service：`PUT /api/tickets/{id}/assign`（body `team` 必填、`reason` 選填），歷程 from 與 to 為同一狀態；新增錯誤碼 409 `REASSIGNMENT_NOT_ALLOWED`（狀態不可轉派或已在該組）、409 `NO_ASSIGNEE_AVAILABLE`；組別不存在回 400
+- ai-assist-service：`POST /api/assistant/chat`（body `message`，≤2000）；新增 JWT 驗證與 request id；函式白名單只有 `assignTicket`，驗證組別與工單編號（須出現在使用者訊息），每個請求最多一次；以呼叫者的 Token 與 request id 呼叫 ticket-service
+- 回覆含 `action`（實際結果）；模型失敗且未執行任何操作回 503 `AI_UNAVAILABLE`；呼叫 ticket-service 逾時或 5xx 回 `TICKET_SERVICE_UNAVAILABLE`（結果不明）
+- `mvn -q test`（JDK 17）通過：ticket-service 746、kb-service 82、notification-service 64、ai-assist-service 25 項
+- reviewer 無阻擋問題；logger 遮蔽、未執行時的回覆標示、例外處理、工單編號驗證、逾時測試、併發訊息用詞、修訂紀錄順序已修正（修正後未再做一次獨立審查）
+
+**已知限制：**
+- 未以真實 OpenAI 與執行中的服務做端到端驗證（測試用本機假伺服器）
+- 工單編號只接受 `#1234`、「工單 1234」等寫法；一次要求多張只處理第一張，回覆不提其餘
+- 轉派與狀態轉移併發的 409 沒有專門測試（靠 `@Version`）
+- 轉派不發布事件（狀態沒變），日後 dashboard-service 的工程師負載需要另外處理
+- ai-assist-service 只有簡單的錯誤 log，沒有分層保存；4.2 的範圍目前只含 ticket-service、kb-service
+- 對話不保留上下文，每個請求獨立
+
+**未決事項：**
+- architecture.md 尚未寫入：轉派 API 與錯誤碼（9.1、9.3）、對話端點、轉派歷程格式
+- ai-assist-service 仍未納入 docker-compose.yml
+- `TicketTriageServiceOpenAiIT.java` 仍未納入版控（本次未動）
+
+---
+
 ## 2026-12-03（四）討論記錄 #27
 
 **本次完成（/dispatch）：ai-assist-service 骨架＋Spring AI 工單分類（Chat／PromptTemplate／Structured Output）**

@@ -76,7 +76,7 @@ class TicketTransitionConcurrencyTest {
 
     private static final long TIMEOUT_SECONDS = 20;
 
-    private static final String EXPECTED_MESSAGE = "工單同時被其他操作更新，本次轉移未寫入，請重新讀取工單後再試";
+    private static final String EXPECTED_MESSAGE = "工單同時被其他操作更新，本次操作未寫入，請重新讀取工單後再試";
 
     @Autowired
     private TicketTransitionService service;

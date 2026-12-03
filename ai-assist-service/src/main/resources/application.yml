@@ -1,6 +1,13 @@
 spring:
   application:
     name: ai-assist-service
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # 驗證 Keycloak 發出的 JWT（architecture.md 4.1），設定方式同 ticket-service
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8080/realms/smart-ticket}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8080/realms/smart-ticket/protocol/openid-connect/certs}
   ai:
     openai:
       # 金鑰只從環境變數讀取，不得寫進檔案
@@ -23,12 +30,23 @@ logging:
   level:
     # 解析失敗時此 logger 會把模型輸出原文寫進 ERROR log（可能含工單內容），關閉；失敗由 TicketTriageService 記 WARN
     org.springframework.ai.converter.BeanOutputConverter: "off"
+    # 以下會把原始請求行、header（含 Authorization）、參數、cookie 或輸入值寫進 log，設定同 ticket-service
+    org.springframework.web.servlet.mvc.support.DefaultHandlerExceptionResolver: error
+    org.apache.coyote.http11.Http11Processor: warn
+    org.apache.tomcat.util.http.Parameters: warn
+    org.apache.tomcat.util.http.parser.Cookie: warn
 
 server:
   # 假設：規格未定義本服務 port，預設 8084
   port: ${AI_ASSIST_PORT:8084}
 
 ai:
+  assistant:
+    # 對話式操作呼叫模型的整體逾時
+    timeout: 20s
+    ticket-service-url: ${TICKET_SERVICE_URL:http://localhost:8081}
+    # 呼叫 ticket-service 的連線與讀取逾時
+    ticket-service-timeout: 5s
   triage:
     # 呼叫模型的逾時；逾時視為分類失敗
     timeout: 10s
