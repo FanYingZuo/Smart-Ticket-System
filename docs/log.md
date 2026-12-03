@@ -6,6 +6,28 @@
 
 ## 2026-12-04（五）討論記錄 #29
 
+**本次完成（只改文件，沒有改程式）：定案 Jev 職責，解決 5.2 與 6.3 的矛盾**
+- 使用者定案 Jev 做：工單打分（5.3）、問答把關（新增 5.4）、主管介入標記、資安事件標記；不做：選組與改派（列為日後可擴充）、疑似重複、優先級複核、挑工程師、結案確認
+- Jev 不參與選組：分派一律由規則式負責，Jev 結果只寫標記與分數，不改變分派，也不自動執行不可逆的動作（3.4、6.3）
+- 觸發：ticket-service 建單提交後發布「工單已建立」事件（新 routing key），組別沒人而停在 Open 的工單也會被判斷
+- 寫回：ai-assist-service 將結果發成 RabbitMQ 訊息，由 ticket-service 消費寫入；不需要服務帳號、新角色或寫入 API；寫入不遞增 `version`
+- 門檻：`noul` ≥ 0.7 為是，寫在設定檔；失敗存 `NULL`（未判斷），不等於否
+- 主管介入、資安事件只標記不通知，`ENGINEER`、`ADMIN` 可見，清單可依標記篩選
+- 問答把關 Jev 失敗時退回相關度門檻
+- `tickets` 新增 `needs_escalation`、`security_incident`（8.1）；金鑰環境變數定為 `JEV_API_KEY`
+- progress.md 原兩項 Jev 改為 Jev (a)(b)(c)，Jev (a) 不需要 API Key
+
+**未決事項：**
+- Jev `noul`、`Score` 的實際格式與逾時秒數須實測（需 Jev API Key，準備階段兩項【人工】仍未完成）
+- 相關度門檻值仍待定（RAG 問答前）
+- 目前沒有 `GET /api/tickets` 清單與詳情 API，progress.md 也沒有對應項目；分數排序與標記篩選須等清單 API 實作時套用
+- 「工單已建立」事件發布失敗時該單不會有標記與分數，不做補判斷（已知限制）
+- `.env.example` 需加 `JEV_API_KEY` 假值
+
+---
+
+## 2026-12-04（五）討論記錄 #29
+
 **本次完成（/dispatch）：Chroma RAG (a)：kb-service 文章 CRUD API**
 - 先定案 RAG 分工與文章 API 細節並寫入 architecture.md（5.1、7、9.2、9.3），progress.md 的 Chroma RAG 拆成 (a)–(d)（commit `6bfe712`）
 - `POST／GET／PUT／DELETE /api/articles`：權限依 4.1（多業務角色與無業務角色回 403），回應 DTO，錯誤格式與 log 依 9.3、4.2

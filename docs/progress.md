@@ -60,8 +60,9 @@
 - [ ] Chroma RAG (b)：文章寫入 Chroma 與檢索 API，含索引同步與補索引機制（見 architecture.md 5.1）
 - [ ] Chroma RAG (c)：問答 `POST /api/assistant/ask` 與來源引用（見 architecture.md 5.1）
 - [ ] Chroma RAG (d)：相似歷史工單混合檢索，僅 `ENGINEER`、`ADMIN` 可引用（見 architecture.md 5.1；排在 (c) 之後）
-- [ ] Jev 分派決策整合，含降級路徑與型別檢查
-- [ ] Jev 工單打分（難度、緊急、影響）：含範圍檢查、失敗處理與清單排序，排在分派決策與降級路徑之後（見 architecture.md 5.3）
+- [ ] Jev (a) ticket-service 端：建單提交後發布「工單已建立」事件；消費「Jev 判斷結果」訊息，寫入三個分數與 `needs_escalation`、`security_incident`（不遞增 version、找不到工單記 WARN）；不需要 Jev API Key（見 architecture.md 5.2、8.1）
+- [ ] Jev (b) ai-assist-service 端：消費建單事件，一次請求呼叫 Jev 兩個標記與三個分數，型別與範圍檢查、逾時、降級事件，門檻 0.7，發布結果訊息；測試用假伺服器，真實呼叫需 Jev API Key（見 architecture.md 5.2、5.3、6.3；排在 Jev (a) 之後）
+- [ ] Jev (c) 問答把關：`POST /api/assistant/ask` 以 Jev 判斷檢索結果是否足以回答，失敗退回相關度門檻（見 architecture.md 5.4；排在 Chroma RAG (c) 之後）
 
 ### 收尾（12/7–12/10）
 - [ ] dashboard-service CQRS 查詢端（SLA 達成率、工程師負載）

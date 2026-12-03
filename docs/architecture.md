@@ -6,7 +6,7 @@
 
 ## 1. 系統情境
 
-企業內部 IT 支援平台。員工開單描述問題，系統自動判斷分類、優先級與應派送的小組；工程師處理工單直到結案；主管透過儀表板檢視 SLA 達成率與工程師負載。AI 參與兩個環節：工單的結構化分類與解法建議（Spring AI），以及分派決策（Jev）。
+企業內部 IT 支援平台。員工開單描述問題，系統自動判斷分類、優先級與應派送的小組；工程師處理工單直到結案；主管透過儀表板檢視 SLA 達成率與工程師負載。AI 參與兩個環節：工單的結構化分類與解法建議（Spring AI），以及有限選項的決策判斷（Jev）：建單後標記例外情況（主管介入、資安事件）並打分，問答時判斷檢索結果是否足以回答。
 
 ## 2. 服務拆分
 
@@ -14,7 +14,7 @@
 |---|---|---|
 | ticket-service | 工單生命週期、狀態機、SLA 計時、停表歷程、臨時停班登記 | 工單主表、狀態轉移歷程表、停表歷程表、臨時停班表 |
 | kb-service | 知識庫文章與向量索引 | KB 文章表、Chroma 向量庫 |
-| ai-assist-service | 工單自動分類（Structured Output）、RAG 解法建議、Function Calling、Jev 分派決策、Jev 工單打分 | 無獨立資料表，呼叫 ticket-service / kb-service API |
+| ai-assist-service | 工單自動分類（Structured Output）、RAG 解法建議、Function Calling、Jev 例外標記與工單打分、Jev 問答把關 | 無獨立資料表，呼叫 ticket-service / kb-service API；Jev 結果經 RabbitMQ 交由 ticket-service 寫入（見 5.2） |
 | dashboard-service | CQRS 查詢端：SLA 達成率、工程師負載 | 自己的讀取模型（由事件同步） |
 | notification-service | 異步通知 | 無獨立資料表（或通知歷程表） |
 | Keycloak（身分提供者） | 使用者登入、發放 Access Token、角色管理、第三方登入（GitHub、Google） | 使用者帳號與 realm 設定由 Keycloak 管理，不與業務服務共用資料表；儲存位置見第 7 節 |
@@ -75,11 +75,13 @@
 工單建立後，不經人工指派，由系統自動完成分派：
 
 1. AI（Spring AI Structured Output）判斷工單的 `category`、`priority`、`suggestedTeam`。
-2. Jev 針對分派這一層做決策：在 `suggestedTeam` 之下，判斷是否有特殊情況需要改派（如疑似重複工單、需要主管立即介入）。
-3. 系統在最終決定的組別內，依工程師目前未結案工單數挑人指派。
+2. 系統依下方規則式分派決定組別，並在組別內依工程師目前未結案工單數挑人指派。
+3. 建單交易提交後，Jev 非同步判斷例外情況（是否需要主管介入、是否疑似資安事件）並打分，結果只寫入標記與分數，不改變分派（見 5.2、5.3）。
 4. 轉派須留歷程，且不得重算 SLA。
 
-**規則式分派細節（2026-12-02 定案，Jev 整合前的備援路徑，也是 Jev 失敗時的降級路徑）：**
+**Jev 不參與選組（2026-12-04 定案）：** 選組由 `suggestedTeam`／category 與規則式分派負責，Jev 不重新判斷「該分給哪組」，也不自動改派，避免與 Spring AI 的分類重工（見 6.3）。需要改組時由負責工程師或 `ADMIN` 轉派（4.1）。由 Jev 在白名單內建議改派列為日後可擴充項目，目前不做。
+
+**規則式分派細節（2026-12-02 定案；即目前的分派方式，不依賴 Jev）：**
 - **設定檔維護**：在 ticket-service 設定檔維護各組別的工程師名單（`engineer_id` 清單）、category → 組別的對應表，以及一個預設組別；修改後須重啟生效。不新增資料表，也不呼叫 Keycloak。
 - **組別決定**：依 `category` 查對應表；`category` 為 null 或不在對應表內時，使用預設組別，轉移歷程的 `reason` 註明使用預設組別。
 - **執行時機**：建單的同一個交易內同步執行，只查本地資料，不呼叫外部服務。
@@ -88,14 +90,14 @@
 - **組別內沒有工程師**：工單維持 Open，記錄一行 `WARN` log。
 - **啟動時補分派（2026-12-02 定案）**：ticket-service 收到 `ApplicationReadyEvent` 時執行一次，掃描 `status = OPEN` 的工單，依 `created_at` 由舊到新逐張沿用同一套分派，每張獨立交易；單張失敗只記 `ERROR` 並繼續下一張，不擋住啟動；仍無工程師則維持 Open 並記 `WARN`。名單只在重啟時更新，因此等同「名單更新後觸發」，不新增 API 或權限。`responded_at` 寫實際指派時間，卡在 Open 的時間算在 SLA 內，不另外扣除。已知限制：須等重啟才補分派；補分派時若剛好有新單建立，可能讀到同一份計數而派給同一人（與一般併發建單相同，不加鎖）。
 
-這個設計把「分類」與「分派決策」拆成兩層，分類交給 Spring AI（課程要求的 Structured Output），分派決策交給 Jev（選擇題型任務），兩者不重疊。
+這個設計把工作拆成三層，彼此不重疊：分類交給 Spring AI（課程要求的 Structured Output），選組與挑人交給規則式分派（結果可預測、可測試），例外判斷與打分交給 Jev（是非題與打分題）。Jev 掛掉時只少了標記與分數，建單與分派照常運作。
 
 ## 4. 微服務模式與理由
 
 | 模式 | 用在哪裡 | 為何選用 |
 |---|---|---|
 | CQRS 讀寫分離 | dashboard-service | SLA 統計查詢不應直接 join 工單表；寫入端（開單、轉派）與查詢端（統計）效能需求不同，查詢端可接受最終一致 |
-| RabbitMQ 異步 | notification-service、dashboard-service 的事件同步 | 通知與統計更新不應阻塞工單狀態轉移的主交易 |
+| RabbitMQ 異步 | notification-service、dashboard-service 的事件同步；ai-assist-service 的 Jev 判斷（建單事件與結果回傳，見 5.2） | 通知、統計更新與外部 AI 呼叫不應阻塞工單建立與狀態轉移的主交易 |
 | 部署 | Docker Compose | multi-stage Dockerfile，`docker compose up` 一鍵啟動完整環境 |
 
 ## 4.1 身分驗證與授權（Keycloak）
@@ -121,7 +123,7 @@
 | Assigned、Pending、Resolved 之間的轉移（含重開） | 不可 | 只限自己負責的 | 不可 |
 | 轉派到另一組（限 Assigned、Pending） | 不可 | 只限自己負責的 | 可 |
 | Resolved → Closed | 只限自己開的 | 只限自己開的 | 只限自己開的 |
-| 查看 Jev 分數 | 不可 | 可 | 可 |
+| 查看 Jev 分數與標記（主管介入、資安事件） | 不可 | 可 | 可 |
 | KB 文章查詢 | 可 | 可 | 可 |
 | KB 文章新增、修改 | 不可 | 可 | 可 |
 | KB 文章刪除 | 不可 | 不可 | 可 |
@@ -133,7 +135,7 @@
 - Open → Assigned 是系統動作，任何使用者角色都不能經 API 執行，自動分派完成前也一樣。
 - 7 天自動關閉由系統執行，不屬於任何使用者角色。
 - `/actuator/health` 不需要 Token。
-- 主管介入的對象是 `ADMIN`，目前可查看工單與轉派組別，不能做狀態轉移；通知方式與後續動作在 Jev 整合時定案。
+- 主管介入的對象是 `ADMIN`，可查看工單與轉派組別，不能做狀態轉移。主管介入與資安事件只做標記（2026-12-04 定案）：`ADMIN` 透過工單清單依標記篩選查看，不主動發通知；通知列為日後可擴充項目。
 
 **狀態轉移 API 的檢查順序：** 同一請求符合多種錯誤時，回應第一個不符合的項目（請求內容的 400 驗證在這之前）。
 1. Token 帶兩個以上業務角色：403 `FORBIDDEN`。
@@ -184,28 +186,41 @@
 - **問答端點**：ai-assist-service `POST /api/assistant/ask`，`EMPLOYEE`、`ENGINEER`、`ADMIN` 皆可使用。
 - **索引同步**：文章新增、修改、刪除時同步索引。索引失敗時文章的變更照常完成，記錄 log，並提供補索引機制。
 - **來源引用**：回答附的來源 ID 一律取自檢索結果，不採用模型自行產生的 ID；檢索不到相關內容時，明確回答找不到。
+- **「找不到」的判定**：由 Jev 判斷檢索結果是否足以回答（見 5.4）；Jev 不可用時退回相關度門檻。
 - **實作順序**：先做 KB 文章（文章 CRUD API → 索引與檢索 API → 問答與來源引用），相似歷史工單另行實作。
 - **歷史工單的權限**：只有 `ENGINEER`、`ADMIN` 的回答可引用歷史工單。
 
-### 5.2 Jev — 分派決策層
+### 5.2 Jev — 例外標記（2026-12-04 定案）
 
-- **定位**：工單系統的決策節點，負責「選哪一組」「是否需要主管介入」「是否疑似重複」這類有限選項的判斷，不生成文字。
-- **呼叫方式**：`POST https://api.typesafe.ai/v1/systemone`，Header `Authorization: Bearer <API_KEY>`、`Content-Type: application/json`。
-- **Request 結構（概念）：**
+- **定位**：工單系統的決策節點，只做有限選項的判斷，不生成文字，也不選組、不改派、不轉移狀態（見 3.4）。共三個用途：建單後的例外標記（本節）、工單打分（5.3）、問答把關（5.4）。
+- **例外標記的題目**：
+  - `needs_escalation`（`noul`）：是否需要主管立即介入
+  - `security_incident`（`noul`）：是否疑似資安事件（例如帳號遭盜用、釣魚郵件、惡意程式）
+- **判定門檻**：`noul` 機率 ≥ 0.7 存 `true`，< 0.7 存 `false`；門檻寫在 ai-assist-service 設定檔，可調整。
+- **呼叫方式**：`POST https://api.typesafe.ai/v1/systemone`，Header `Authorization: Bearer <API_KEY>`、`Content-Type: application/json`。金鑰只走環境變數 `JEV_API_KEY`。例外標記的兩題與 5.3 的三題放在同一個請求，每張工單呼叫一次。
+- **流程（非同步，不卡住建單，見 6.3）：**
+  1. ticket-service 建單交易提交後，在現有 exchange 發布「工單已建立」事件（新的 routing key），內容為工單 id、title、description、priority、category 與 request id。發布方式沿用狀態轉移事件：提交後才發、發布失敗只記 `ERROR`，不讓建單失敗。分派結果（含組別內沒有工程師而維持 Open）不影響是否發布。
+  2. ai-assist-service 以自己的佇列消費此事件，呼叫 Jev，做型別與範圍檢查（見 6.3）。
+  3. ai-assist-service 將結果發成一則「Jev 判斷結果」訊息（新的 routing key）：工單 id、兩個標記、三個分數，判斷失敗的項目為 `null`。
+  4. ticket-service 消費結果訊息，寫入 `tickets` 的標記與分數欄位（8.1）。
+- **寫入規則**：結果寫入只更新 Jev 欄位，不經狀態機、不寫轉移歷程、不遞增 `version`，避免與使用者的狀態轉移互相造成樂觀鎖衝突。找不到工單時丟棄訊息並記 `WARN`。重複收到同一張工單的結果時直接覆寫（結果相同，冪等）。
+- **服務間身分**：兩段都經 RabbitMQ，ai-assist-service 不需要呼叫 ticket-service 的 HTTP API，因此不需要服務帳號或新角色。訊息帶 `X-Request-Id` header，沿用建單請求的 request id（4.2）。
+- **失敗處理**：
+  - Jev 逾時、回傳錯誤或某題缺漏、型別不符、超出範圍：該項存 `null`（`null` 表示「未判斷」，不等於「否」），記一筆 Jev 降級事件（4.2 重要層），結果訊息照常送出；不重試 Jev，也不用規則推算。
+  - 訊息消費失敗（例如資料庫錯誤）：沿用現有的死信佇列策略。
+  - 已知限制：「工單已建立」事件發布失敗時，該工單不會有標記與分數（清單排序排在最後），不另做補判斷。
+- **日誌**：事件與結果訊息含工單內容，log 只記工單 id、事件 id 與失敗類型，不記 title、description 與 Jev 回傳原文（4.2）。
+- **Request 結構（概念，實際格式待實測，見第 7 節）：**
   ```json
   {
     "model": "jev-latest",
-    "state": { "ticket": "工單描述文字", "customerTier": "...", "accountAgeDays": 400 },
+    "state": { "title": "工單標題", "description": "工單描述文字", "priority": "P2", "category": "NETWORK" },
     "questions": {
-      "team": {
-        "type": "choice",
-        "instructions": "這張工單該分派給哪一組",
-        "criteria": { "network": "網路相關問題", "account": "帳號權限問題", "hardware": "硬體設備問題" }
-      },
-      "needs_escalation": {
-        "type": "noul",
-        "instructions": "是否需要主管立即介入"
-      }
+      "needs_escalation":  { "type": "noul", "instructions": "是否需要主管立即介入" },
+      "security_incident": { "type": "noul", "instructions": "是否疑似資安事件（帳號遭盜用、釣魚、惡意程式等）" },
+      "difficulty": { "type": "score", "instructions": "處理難度，依 5.3 的五級定義" },
+      "urgency":    { "type": "score", "instructions": "緊急程度，依 5.3 的五級定義" },
+      "impact":     { "type": "score", "instructions": "影響範圍，依 5.3 的五級定義" }
     }
   }
   ```
@@ -213,14 +228,17 @@
   ```json
   {
     "answers": {
-      "team": { "type": "choice", "choice": "network", "confidence": 0.87 },
-      "needs_escalation": { "type": "noul", "noul": 0.12 }
+      "needs_escalation":  { "type": "noul", "noul": 0.12 },
+      "security_incident": { "type": "noul", "noul": 0.81 },
+      "difficulty": { "type": "score", "score": 3 },
+      "urgency":    { "type": "score", "score": 4 },
+      "impact":     { "type": "score", "score": 2 }
     },
-    "usage": { "input_tokens": 180 }
+    "usage": { "input_tokens": 260 }
   }
   ```
-- **降級路徑**：Jev 逾時或回傳錯誤時，退回規則式分派（依 Spring AI 判斷的 category 直接對應固定組別），並記錄一筆「降級事件」供後續檢討使用率與準確度。
 - **成本考量**：輸入計費（約 $0.042 / 百萬 token），輸出免費；單張工單的呼叫成本可忽略不計，適合高頻呼叫。
+- **外部傳送**：工單的 title、description 會送到 TypeSafe AI；與 Spring AI 分類送到 OpenAI 相同，屬已知的資料外送。
 
 ### 5.3 Jev — 工單打分
 
@@ -234,11 +252,23 @@
 | 4 | 需要跨系統或跨組合作 | 重要工作受阻，替代方法有限 | 一個部門受影響 |
 | 5 | 原因不明或需要外部廠商支援 | 工作完全停擺，不能等 | 多個部門或全公司受影響 |
 
-- **呼叫方式**：三題與分派決策的問題放在同一個請求。由 ai-assist-service 呼叫 Jev，結果透過 ticket-service API 寫入工單（8.1）。
+- **呼叫方式**：三題與 5.2 例外標記的兩題放在同一個請求。由 ai-assist-service 呼叫 Jev，結果經 RabbitMQ 交由 ticket-service 寫入工單（流程與寫入規則見 5.2、8.1）。
 - **分數格式**：儲存為 1.00～5.00，可帶小數。`Score` 題型的實際請求與回應格式尚未實測；若回傳刻度不是 1～5，換算後再存。
 - **用途**：只供顯示與工單清單排序，沒有分數的工單排在最後。分數不影響優先級、SLA、分派與通知；緊急程度不取代 P1～P3，影響範圍不取代主管介入判斷。
 - **可見範圍**：只有 `ENGINEER`、`ADMIN` 看得到分數（見 4.1）。
 - **失敗處理**：Jev 逾時、回傳錯誤，或某個分數缺漏、超出範圍時，該分數存 `NULL` 並記錄事件；不用規則推算分數，也不影響建單與分派。
+
+### 5.4 Jev — 問答把關（2026-12-04 定案）
+
+- **定位**：在 `POST /api/assistant/ask`（5.1）中，由 Jev 判斷檢索結果是否足以回答使用者的問題，取代單純的相關度門檻，減少模型在資料不足時硬答。
+- **題目**：`answerable`（`noul`）：「以下檢索到的內容是否足以回答這個問題」。`state` 帶使用者問題與檢索結果（文章 id、標題、內容片段）。
+- **流程**：
+  1. ai-assist-service 呼叫 kb-service 搜尋 API 取得檢索結果；沒有任何結果時直接回答找不到，不呼叫 Jev。
+  2. 呼叫 Jev：`answerable` ≥ 0.7（與 5.2 共用門檻設定）才交給模型產生回答並附來源；< 0.7 回答找不到。
+  3. 型別與範圍檢查同 6.3。
+- **降級**：Jev 逾時或失敗時，退回相關度門檻判斷（門檻值待定，見第 7 節），問答照常運作，並記一筆 Jev 降級事件。
+- **同步呼叫**：問答本身就是使用者等待回覆的請求，Jev 在請求內同步呼叫，須設明確逾時。
+- **外部傳送**：使用者問題與檢索到的文章內容會送到 TypeSafe AI。歷史工單（RAG (d)）納入檢索後，只有 `ENGINEER`、`ADMIN` 的問答會把歷史工單內容送給 Jev（與 5.1 權限一致）。
 
 ## 6. 邏輯盲點與容易出錯的地方
 
@@ -259,9 +289,10 @@
 
 ### 6.3 AI 與 Jev 整合
 
-- **Jev 不驗證語意正確性，只給機率**：`confidence` 高不代表判斷一定對，低信心的情況需要有明確的 fallback 門檻（例如 confidence < 0.6 時走人工複核佇列），不能無條件相信回傳結果。
-- **Jev 回傳的 choice 若不在原本定義的選項集合裡（理論上不會發生，但程式仍要防禦）**：解析 response 時要做型別與範圍檢查，不能直接 cast 使用。
-- **Structured Output 與 Jev 的分工若沒有清楚切開，容易重工**：如果 Spring AI 已經判斷了 `suggestedTeam`，Jev 又重新判斷一次「該分給哪組」，邏輯上是重複的。正確做法是 Jev 只處理「是否要override」這類例外判斷，不是重做分類。
+- **Jev 不驗證語意正確性，只給機率**：機率高不代表判斷一定對，不能無條件相信回傳結果。已定案（2026-12-04）以固定門檻 0.7 判定，且 Jev 的結果只用於標記、打分與問答把關，不自動執行選組、改派、狀態轉移等不可逆的動作；不另設人工複核佇列。
+- **Jev 回傳的值若不在原本定義的範圍裡（理論上不會發生，但程式仍要防禦）**：解析 response 時要做型別與範圍檢查（`noul` 須為 0～1、`score` 須在定義的刻度內、題目缺漏視為失敗），不能直接 cast 使用。
+- **Structured Output 與 Jev 的分工若沒有清楚切開，容易重工**：如果 Spring AI 已經判斷了 `suggestedTeam`，Jev 又重新判斷一次「該分給哪組」，邏輯上是重複的。已定案（2026-12-04）Jev 不參與選組，只做例外判斷與打分（見 3.4、5.2）。
+- **「未判斷」不等於「否」**：Jev 失敗時標記存 `NULL`。顯示與篩選時要區分 `NULL` 與 `false`，否則 Jev 掛掉期間所有工單看起來都「不需要主管介入」。
 - **AI 服務（Spring AI 或 Jev）逾時或掛掉時，工單建立流程不能被卡住**：分類與分派邏輯應該用非同步或加上明確的 timeout + fallback，不能讓 AI 呼叫成為整個開單流程的單點故障。
 
 ### 6.4 CQRS 與異步
@@ -284,9 +315,10 @@
 - [x] 角色清單與各角色權限對照：已定案（2026-11-30）為 `EMPLOYEE`、`ENGINEER`、`ADMIN` 三角色（見 4.1）
 - [ ] Jev 打分的準確率，以及 `Score` 題型的實際請求與回應格式，需實測確認（見 5.3）
 - [x] 規則式分派時組別內沒有工程師的補分派：已定案（2026-12-02）於 ticket-service 啟動時掃描 OPEN 工單補分派（見 3.4）
-- [ ] 5.2 與 6.3 對 Jev 是否重新選組的描述不一致（5.2 列「選哪一組」為 Jev 的判斷，6.3 寫 Jev 只處理是否 override），Jev 整合前須定案
+- [x] 5.2 與 6.3 對 Jev 是否重新選組的描述不一致：已定案（2026-12-04）Jev 不參與選組，只做例外標記（主管介入、資安事件）、打分與問答把關，門檻 0.7，經 RabbitMQ 非同步觸發與寫回（見 3.4、5.2、5.4、6.3）
+- [ ] Jev `noul` 題型的實際請求與回應格式、請求逾時秒數，需實測確認（見 5.2）；與 `Score` 題型同時測試
 - [ ] RAG 索引與檢索：搜尋 API 的路徑與格式、補索引的觸發方式與權限、刪除文章時索引刪除失敗的處理，實作索引前須定案；Chroma 1.5.9 與 Spring AI 的相容性須驗證
-- [ ] RAG 問答：請求與回應格式、判定「找不到」的相關度門檻，實作問答前須定案
+- [ ] RAG 問答：請求與回應格式、Jev 不可用時退回的相關度門檻值（見 5.4），實作問答前須定案
 - [ ] 相似歷史工單檢索：哪些狀態的工單納入、何時與用什麼方式進向量庫，實作前須定案
 
 ## 8. ER 關聯圖
@@ -308,6 +340,8 @@ tickets
 ├── difficulty_score DECIMAL(3,2) NULL    -- Jev 打分：處理難度 1.00～5.00（見 5.3）
 ├── urgency_score   DECIMAL(3,2) NULL     -- Jev 打分：緊急程度 1.00～5.00
 ├── impact_score    DECIMAL(3,2) NULL     -- Jev 打分：影響範圍 1.00～5.00
+├── needs_escalation  BOOLEAN NULL        -- Jev 標記：需要主管介入；NULL 表示未判斷（見 5.2）
+├── security_incident BOOLEAN NULL        -- Jev 標記：疑似資安事件；NULL 表示未判斷
 ├── response_due_at DATETIME              -- 回應時限到期時間
 ├── resolution_due_at DATETIME            -- 解決時限到期時間
 ├── responded_at    DATETIME NULL         -- 實際回應時間（首次進入 Assigned）；NULL 表示尚未回應
@@ -361,6 +395,8 @@ work_closures                             -- 臨時停班（颱風假等），�
   - `resolution_breached`：進入 Resolved 寫入 `resolved_at` 時判定，為 `created_at` 到 `resolved_at` 的工作時間分鐘，扣除 `paused_minutes` 後超過解決時限（P1 240、P2 540、P3 2700）。
 - `response_due_at`、`resolution_due_at`：建單時依當時的日曆計算的預估到期時間，供顯示與查詢，不作為逾期判定依據；日曆變更後不回頭更新。
 
+**Jev 欄位說明：** `difficulty_score`、`urgency_score`、`impact_score`、`needs_escalation`、`security_incident` 只由 Jev 判斷結果訊息寫入（見 5.2 寫入規則），不經 API 由使用者修改，建單時一律為 `NULL`；寫入不遞增 `version`。
+
 ### 8.2 kb-service（kb_db）
 
 ```
@@ -391,6 +427,8 @@ articles
 | POST | `/api/work-closures/{id}/cancel` | 取消誤登的臨時停班（寫入取消者與時間，不刪除） |
 
 **權限：** 各端點依 4.1「角色與權限對照」。工單清單可依 5.3 的三個分數排序，沒有分數的排最後；回應只對 `ENGINEER`、`ADMIN` 提供分數，`EMPLOYEE` 也不能依分數排序。
+
+**Jev 標記：** 工單清單與詳情只對 `ENGINEER`、`ADMIN` 提供 `needsEscalation`、`securityIncident`（值為 `true`、`false` 或 `null`）；清單可依這兩個標記篩選（`true` 只篩出已判定為是的工單），`EMPLOYEE` 不能依標記篩選。不新增端點；Jev 結果經 RabbitMQ 寫入，不提供寫入 API（見 5.2）。
 
 **臨時停班 API 的權限：** 只限管理者角色（`ADMIN`）。`created_by`、`cancelled_by` 依 9.3 的操作者規則記錄；排在 Keycloak 整合與角色權限之後實作。
 
@@ -455,3 +493,4 @@ articles
 | 2026-12-02 | 定案組別內無工程師時的補分派：ticket-service 啟動時掃描 OPEN 工單，依建立時間由舊到新補分派，單張失敗不擋啟動（3.4、第 7 節） |
 | 2026-12-03 | 定案轉派權限：負責工程師與 `ADMIN` 可將 Assigned、Pending 的工單轉到另一組（4.1） |
 | 2026-12-04 | 定案 RAG 分工、embedding 模型、問答端點、索引失敗處理、來源引用與歷史工單權限（5.1），文章 API 欄位、回應與分頁（9.2），新增 `ARTICLE_NOT_FOUND`（9.3）；列出待定細節（第 7 節） |
+| 2026-12-04 | 定案 Jev 職責：不參與選組與改派，只做例外標記（主管介入、資安事件，門檻 0.7，只標記不通知）、工單打分與問答把關；建單後經 RabbitMQ 非同步觸發與寫回，不需服務帳號；`tickets` 新增 `needs_escalation`、`security_incident`；問答由 Jev 判斷是否找不到，失敗退回相關度門檻（第 1、2、3.4、4、4.1、5.1、5.2、5.3、新增 5.4、6.3、第 7 節、8.1、9.1） |
