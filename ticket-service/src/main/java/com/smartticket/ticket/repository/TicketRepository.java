@@ -3,7 +3,12 @@ package com.smartticket.ticket.repository;
 import com.smartticket.ticket.entity.Ticket;
 import com.smartticket.ticket.entity.TicketStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 public interface TicketRepository extends JpaRepository<Ticket, Long> {
@@ -21,4 +26,27 @@ public interface TicketRepository extends JpaRepository<Ticket, Long> {
     List<Ticket> findByStatusOrderByCreatedAtAscIdAsc(TicketStatus status);
 
     long countByAssigneeIdAndStatusIn(Long assigneeId, java.util.Collection<TicketStatus> statuses);
+
+    /**
+     * 寫入 Jev 判斷結果（architecture.md 5.2、8.1）：以單一更新查詢只更新五個 Jev 欄位，null 照寫為 NULL（覆寫）。
+     * 不經狀態機、不寫轉移歷程；批次更新不觸發 {@code @Version} 與 {@code @PreUpdate}，因此不遞增 version、
+     * 不更新 updated_at。這五欄在 {@link Ticket} 上為 {@code updatable = false}，一般的實體更新不會寫入，
+     * 也就不會把這裡寫入的值覆寫回舊值。
+     * <p>
+     * 回傳值為符合條件的筆數：H2 與 MySQL Connector/J 預設（useAffectedRows=false）在值未改變時仍算 1，
+     * 重複寫入同一結果不會被誤判為找不到工單。
+     *
+     * @return 更新的筆數；0 表示找不到工單
+     */
+    @Transactional
+    @Modifying
+    @Query("UPDATE Ticket t SET t.needsEscalation = :needsEscalation, t.securityIncident = :securityIncident, "
+            + "t.difficultyScore = :difficultyScore, t.urgencyScore = :urgencyScore, t.impactScore = :impactScore "
+            + "WHERE t.id = :ticketId")
+    int updateJevResult(@Param("ticketId") Long ticketId,
+                        @Param("needsEscalation") Boolean needsEscalation,
+                        @Param("securityIncident") Boolean securityIncident,
+                        @Param("difficultyScore") BigDecimal difficultyScore,
+                        @Param("urgencyScore") BigDecimal urgencyScore,
+                        @Param("impactScore") BigDecimal impactScore);
 }

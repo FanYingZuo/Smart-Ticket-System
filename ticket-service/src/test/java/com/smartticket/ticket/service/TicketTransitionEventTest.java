@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.smartticket.ticket.entity.Priority;
 import com.smartticket.ticket.entity.Ticket;
 import com.smartticket.ticket.entity.TicketStatus;
+import com.smartticket.ticket.event.TicketCreatedEvent;
 import com.smartticket.ticket.event.TicketEventDispatcher;
 import com.smartticket.ticket.event.TicketEventPublisher;
 import com.smartticket.ticket.event.TicketStatusChangedEvent;
@@ -97,6 +98,8 @@ class TicketTransitionEventTest {
         service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, "自動指派", "SYSTEM");
 
         assertThat(publisher.events).hasSize(1);
+        // 狀態轉移不發布「工單已建立」事件
+        assertThat(publisher.createdEvents).isEmpty();
         TicketStatusChangedEvent event = publisher.events.get(0);
         assertThat(event.ticketId()).isEqualTo(id);
         assertThat(event.fromStatus()).isEqualTo(TicketStatus.OPEN);
@@ -211,6 +214,8 @@ class TicketTransitionEventTest {
     static class RecordingPublisher implements TicketEventPublisher {
 
         final List<TicketStatusChangedEvent> events = new CopyOnWriteArrayList<>();
+        /** 本測試不經建單流程，只記錄以確認沒有多發「工單已建立」事件 */
+        final List<TicketCreatedEvent> createdEvents = new CopyOnWriteArrayList<>();
         volatile String statusSeenByOtherConnection;
         volatile Integer historyCountSeenByOtherConnection;
         private volatile RuntimeException failure;
@@ -222,6 +227,7 @@ class TicketTransitionEventTest {
 
         void reset() {
             events.clear();
+            createdEvents.clear();
             failure = null;
             statusSeenByOtherConnection = null;
             historyCountSeenByOtherConnection = null;
@@ -249,6 +255,11 @@ class TicketTransitionEventTest {
                 throw failure;
             }
             events.add(event);
+        }
+
+        @Override
+        public void publish(TicketCreatedEvent event) {
+            createdEvents.add(event);
         }
     }
 

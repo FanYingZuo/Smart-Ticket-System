@@ -11,8 +11,13 @@ spring:
     port: 5672
     username: app
     password: ${RABBITMQ_PASSWORD}
-    # 轉移提交後才發布事件；連不上 RabbitMQ 時最多多等這段時間就放棄並記 ERROR，不影響轉移結果
+    # 建單或轉移提交後才發布事件；連不上 RabbitMQ 時最多多等這段時間就放棄並記 ERROR，不影響建單與轉移結果
     connection-timeout: 3s
+    listener:
+      simple:
+        # 「Jev 判斷結果」的專用工廠已在程式中固定為 false（JevResultConsumerConfig），不受此設定影響。
+        # 此設定讓 Spring Boot 預設工廠的行為一致（失敗的訊息不放回原佇列），供日後新增的監聽器使用；目前沒有監聽器使用預設工廠。
+        default-requeue-rejected: false
   jpa:
     hibernate:
       ddl-auto: update

@@ -51,8 +51,21 @@ management:
 
 ticket:
   events:
-    # 狀態轉移提交後發布事件到 RabbitMQ（architecture.md 4、6.4）。false 時不發布（測試用）
+    # RabbitMQ 總開關，同時控制以下三件事（architecture.md 4、5.2、6.4）：
+    #   1. 發布狀態轉移事件與「工單已建立」事件（交易提交後才發布）
+    #   2. 宣告並消費「Jev 判斷結果」佇列（ticket.jev-result、其死信佇列與 ticket.events.dlx）
+    #   3. 消費端的重試設定（下方 ticket.consumer.retry；false 時不使用也不驗證）
+    # false 時以上全部停用，Jev 判斷結果不會寫入工單；只供測試使用。
     enabled: true
+  consumer:
+    retry:
+      # 消費「Jev 判斷結果」失敗時的本地重試（比照 notification-service 的 notification.retry，architecture.md 第 7 節）：
+      # 失敗後最多再重試 max-retries 次，間隔從 initial-interval 起依 multiplier 遞增（預設 1s、2s、4s），
+      # 仍失敗就移入死信佇列。毒訊息（無法解析、型別不符）不重試，直接進死信佇列。啟動時驗證，不合法則啟動失敗。
+      max-retries: 3
+      initial-interval: 1s
+      multiplier: 2.0
+      max-interval: 10s
   sla:
     # 工作日曆（architecture.md 3.3）：時區固定 Asia/Taipei，工作時段週一至五 09:00–18:00。
     # 日期格式 yyyy-MM-dd。修改清單後須重啟 ticket-service 才生效。

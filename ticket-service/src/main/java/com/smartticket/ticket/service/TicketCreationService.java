@@ -4,23 +4,28 @@ import com.smartticket.ticket.config.BusinessTimeZone;
 import com.smartticket.ticket.entity.Priority;
 import com.smartticket.ticket.entity.Ticket;
 import com.smartticket.ticket.entity.TicketStatus;
+import com.smartticket.ticket.event.TicketCreatedEvent;
+import com.smartticket.ticket.event.TicketEventDispatcher;
 import com.smartticket.ticket.exception.BusinessException;
 import com.smartticket.ticket.exception.ErrorCode;
 import com.smartticket.ticket.repository.TicketRepository;
 import com.smartticket.ticket.sla.SlaDueTimes;
+import com.smartticket.ticket.web.RequestIdValve;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.UUID;
 
 /**
  * 建單（architecture.md 9.1）：儲存工單、寫入 SLA 到期時間，並在同一個交易內執行規則式自動分派（3.4）。
- * AI 分類尚未實作，不在本類別範圍。
+ * 交易提交後發布「工單已建立」事件，供 ai-assist-service 呼叫 Jev（5.2）。AI 分類尚未實作，不在本類別範圍。
  */
 @Service
 @RequiredArgsConstructor
@@ -35,6 +40,7 @@ public class TicketCreationService {
     private final AutoAssignmentService autoAssignmentService;
     private final SlaCalculatorProvider slaCalculatorProvider;
     private final Clock clock;
+    private final TicketEventDispatcher eventDispatcher;
 
     /**
      * 建單權限：三種業務角色皆可，帶兩個以上業務角色視為帳號設定錯誤；須在處理任何請求資料之前呼叫。
@@ -48,6 +54,7 @@ public class TicketCreationService {
     /**
      * 建立工單：requester_id 取自呼叫者的 sub，created_at 由伺服器產生，初始狀態 OPEN。
      * 自動分派在同一個交易內執行；組別內沒有工程師時工單維持 OPEN，建單不回滾。
+     * 交易提交後發布「工單已建立」事件，不論是否分派成功；回滾時不發布，發布失敗只記 ERROR、不讓建單失敗。
      *
      * @return 建立後的工單（已分派時狀態為 ASSIGNED）
      * @throws BusinessException FORBIDDEN：多個業務角色，或 Token 沒有可用的 sub
@@ -79,6 +86,12 @@ public class TicketCreationService {
         ticket.setResponseDueAt(dueTimes.responseDueAt());
         ticket.setResolutionDueAt(dueTimes.resolutionDueAt());
         Ticket saved = ticketRepository.save(ticket);
+
+        // 登記在交易內、提交後才發布（architecture.md 5.2）；分派結果不影響是否發布。
+        // 先於分派登記：提交後會比分派產生的狀態轉移事件先送出。
+        eventDispatcher.publishAfterCommit(new TicketCreatedEvent(
+                UUID.randomUUID().toString(), saved.getId(), title, description, priority, category,
+                MDC.get(RequestIdValve.MDC_KEY)));
 
         // 必須與儲存在同一個交易內，且 category 已寫入（見 AutoAssignmentService 的說明）
         boolean assigned = autoAssignmentService.assign(saved);

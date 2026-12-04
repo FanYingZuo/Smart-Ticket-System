@@ -38,7 +38,9 @@ services:
       KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/smart-ticket/protocol/openid-connect/certs
       SPRING_DATASOURCE_USERNAME: app
       SPRING_DATASOURCE_PASSWORD: "${DB_APP_PASSWORD:?請在 .env 設定 DB_APP_PASSWORD，不可為空}"
-      # 狀態轉移提交後發布事件到 RabbitMQ。刻意不 depends_on rabbitmq：RabbitMQ 不可用時只記 ERROR，轉移照常成功。
+      # 建單或狀態轉移提交後發布事件到 RabbitMQ（狀態轉移事件、「工單已建立」事件），並消費「Jev 判斷結果」。
+      # 刻意不 depends_on rabbitmq：RabbitMQ 不可用時只記 log，建單與轉移照常成功；
+      # Jev 判斷結果的消費在背景重新連線，RabbitMQ 就緒後自動開始，最多延遲約 60 秒。
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PASSWORD: "${RABBITMQ_PASSWORD:?請在 .env 設定 RABBITMQ_PASSWORD，不可為空}"
       # log 根目錄；服務固定寫在其下以服務名為名的子目錄（例如 /var/log/smart-ticket/ticket-service）

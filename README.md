@@ -100,7 +100,7 @@ docker compose up -d
   - 重試次數與間隔可由環境變數 / 設定調整：`notification.retry.max-retries`（預設 3）、`initial-interval`（預設 `1s`）、`multiplier`（預設 `2.0`）、`max-interval`（預設 `10s`）。
 - **冪等**：以 `eventId` 判斷，同一個事件重複投遞只寫入一筆通知歷程（資料表對 `event_id` 有唯一鍵）。
 - **request id**：消費時把事件內的 `requestId`（沒有則取訊息 header，再沒有就產生新的）放入 log 的 MDC，該則訊息處理期間每行 log 都帶同一個 id，可用 `find-log.ps1` 查詢（見「日誌」）。
-- **已知限制**：ticket-service 只宣告 exchange、不宣告佇列；notification-service 第一次啟動並宣告佇列之前發布的事件，因為沒有佇列可綁定而被 RabbitMQ 丟棄。未啟用 publisher confirm，無法偵測 broker 收到後遺失的情況。
+- **已知限制**：ticket-service 不宣告 notification-service 的佇列（只宣告 exchange 與自己消費用的佇列）；notification-service 第一次啟動並宣告佇列之前發布的事件，因為沒有佇列可綁定而被 RabbitMQ 丟棄。未啟用 publisher confirm，無法偵測 broker 收到後遺失的情況。
 
 ## 身分驗證
 

@@ -4,6 +4,61 @@
 
 ---
 
+## 2026-12-04（五）討論記錄 #33
+
+**本次完成（/dispatch）：Jev (a) ticket-service 端**
+- 建單交易提交後發布「工單已建立」事件（`ticket.created`）。`TicketCreatedEvent` 含 eventId、ticketId、title、description、priority、category、requestId；messageId 等於 eventId，並帶 `X-Request-Id`。分派成不成功都會發布，回滾時不發布；發布失敗只記 ERROR，建單照常成功
+- 消費「Jev 判斷結果」：佇列 `ticket.jev-result`，死信走 `ticket.jev-result.dead` 進 `ticket.jev-result.dlq`，共用 `ticket.events.dlx`
+  - 以單一 JPQL 更新只寫五個 Jev 欄位，不遞增 version、不改 updated_at、不寫轉移歷程；null 照寫為 NULL
+  - 找不到工單時記 WARN 後丟棄；分數超出 1.00～5.00 時，該項存 NULL 並記 WARN
+- 重試與死信比照 notification-service：重試 3 次（1s、2s、4s）後進死信。毒訊息直接進死信、不重試，包括：非 JSON、eventId 缺少或不是 UUID、ticketId 缺少、型別不符
+- `tickets` 新增五個 Jev 欄位（8.1），由 `ddl-auto: update` 自動加欄位；不加入任何 API 回應
+- 審查後修正：
+  - 設定註解：更新 `ticket.events.enabled`、`default-requeue-rejected` 與 docker-compose 的相關註解
+  - 重試設定移到 `config/application.yml`
+  - RabbitMQ 帳密被拒時，ticket-service 不再啟動失敗：設定 `possibleAuthenticationFailureFatal=false`，並加上 5 秒到 60 秒的 recovery back-off
+  - README 一句已知限制改為正確寫法
+  - 一項測試斷言改為真正驗證行為
+- tester（JDK 17，`mvn -q test`）通過：ticket-service 894、kb-service 138、notification-service 64、ai-assist-service 25 項，共 1121 項
+- reviewer 共兩輪：第一輪通過，2 項建議修已修；修正輪複審通過，1 項建議修已修。最後一輪只改測試斷言與註解，由總管檢查 diff 並重跑全模組測試，沒有再做獨立審查
+
+**實作時決定（規格未寫，尚未寫入 architecture.md）：**
+- 防 lost update：五個 Jev 欄位設 `@Column(updatable = false)` 且不提供 setter，唯一的寫入途徑是 `TicketRepository.updateJevResult`。這是 JPQL 更新，不觸發 `@Version` 與 `@PreUpdate`。有測試證明轉移、分派等實體更新不會把 Jev 欄位覆寫回 NULL
+- 「工單已建立」事件在分派之前登記 afterCommit，所以一定早於分派產生的狀態轉移事件
+- 分數先以原值檢查範圍，範圍內再以 HALF_UP 四捨五入到兩位小數：4.995 存 5.00；5.004、0.995 存 NULL。Jev (b) 實作時應約定最多送兩位小數
+- ticketId 為 0 或負數時視為找不到工單，記 WARN 後丟棄，不算毒訊息；未知欄位忽略，缺漏的欄位視為 null
+- 消費端（監聽器、拓樸宣告、重試設定）與發布端共用 `ticket.events.enabled` 開關。Jev 使用專用容器工廠 `jevResultListenerContainerFactory`，不取代 Spring Boot 的預設工廠
+- 死信訊息另加 `x-failure-reason`、`x-failure-type`、`x-failed-at` 三個 header；成功寫入時記一行 INFO（ticketId、eventId）
+
+**審查意見，本次保留：**
+- **RabbitMQ 帳密被拒時的 log 量。** 例如改了 `.env` 的 `RABBITMQ_PASSWORD`，但 RabbitMQ Volume 裡仍是舊帳密
+  - 影響：ticket-service 照常啟動，但約每分鐘寫一筆附堆疊的 ERROR 進重要層（估計每天 4–7 MB，約一個月填滿 200 MB 上限）；rabbit 健康指標已關閉，所以 `/actuator/health` 看不出來
+  - 保留理由：服務可用性優先，而且 log 量已比預設的每 5 秒一筆少 12 倍
+  - 處理方式：發現後修正密碼並重啟，或調高 `LOG_IMPORTANT_MAX_SIZE`
+- **broker 單純停機時的影響。**
+  - 重要層每分鐘最多一行單行 redeclare ERROR，估計每天約 0.3 MB
+  - broker 恢復後最多延遲 60 秒才重新消費；訊息留在 durable 佇列，不會遺失
+  - spring-rabbit 重新連上後不重設 back-off，上限仍是 60 秒，重啟服務即重置
+- MySQL 上，Jev 更新與狀態轉移理論上可能 deadlock，由既有機制處理：Jev 端會重試；使用者端回 409 `CONCURRENT_MODIFICATION`
+- 兩個 Boolean 欄位在 MySQL 建成 `bit(1)`，與既有的 `response_breached` 等欄位一致；8.1 的 BOOLEAN 是邏輯型別
+- 分數超出範圍的 WARN 不記數值，也不標為重要層：5.2 日誌規定只記工單 id、事件 id、失敗類型；「Jev 降級事件」屬於 ai-assist-service
+- header 沒有或不合法時，每次重試會產生不同的 request id，與 notification-service 相同；正常流程一定帶 header
+- 「找不到工單」以更新筆數判斷，依賴 Connector/J 預設的 `useAffectedRows=false`；日後若改成 true，最壞只是多一行誤判的 WARN，資料不受影響
+- 送往死信 exchange 也失敗時，框架記的那行 WARN 沒有 request id，與 notification-service 相同
+- `missingQueuesFatal` 維持預設：只有關閉 RabbitAdmin 時才可能觸發，正常部署不會發生
+- 測試 `authenticationFailure_isNotFatal` 與其他測試重複，但無害
+
+**未決事項：**
+- **未做 docker 實機驗證與健康檢查。** 使用者的 `.env` 缺 `NOTIFICATION_DB_PASSWORD`，`docker compose` 無法解析設定
+  - 須使用者補上後，依 README「既有 Volume」的步驟處理
+  - 再執行 `docker compose up -d --build` 與兩個 `curl` 健康檢查，同時可確認 MySQL 已新增五個欄位、RabbitMQ 已出現 `ticket.jev-result` 與 `ticket.jev-result.dlq`
+- **Jev (b) 上線前的事件會遺失。** 在 Jev (b) 宣告 `ai-assist.ticket-created` 之前，`ticket.created` 事件沒有綁定的佇列，會被丟棄；RabbitTemplate 未設 mandatory，丟棄時也不會有 ERROR。這段期間建立的工單不會有標記與分數，依 5.2 不補判斷
+- notification-service 在 broker 停機時，推測也會每 5 秒在重要層記一行 redeclare ERROR（推論，未驗證，不在本任務範圍）
+- README 尚未說明 Jev 結果的消費流程與死信佇列，留給 README 任務
+- **下一個任務的前置條件。** Chroma RAG (b) 仍有三項待定（見 #32）；Jev (b) 實際呼叫 Jev 需要 `JEV_API_KEY`（測試用假伺服器）
+
+---
+
 ## 2026-12-04（五）討論記錄 #32
 
 **本次完成（只改文件，沒有改程式）：定案 Jev 訊息的事件 id 與佇列名稱**

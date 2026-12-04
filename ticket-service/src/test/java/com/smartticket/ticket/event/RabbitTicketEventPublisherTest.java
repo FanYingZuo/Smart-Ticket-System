@@ -4,12 +4,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.smartticket.ticket.entity.Priority;
 import com.smartticket.ticket.entity.TicketStatus;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.amqp.AmqpConnectException;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageDeliveryMode;
+import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 
 import java.io.IOException;
@@ -91,5 +93,83 @@ class RabbitTicketEventPublisherTest {
                 .when(rabbitTemplate).send(any(String.class), any(String.class), any(Message.class));
 
         assertThatThrownBy(() -> publisher.publish(event("req-1"))).isInstanceOf(AmqpConnectException.class);
+    }
+
+    // ---- 工單已建立事件（architecture.md 5.2）----
+
+    private static final String CREATED_EVENT_ID = "1b0c7a3e-1111-4222-8333-444455556666";
+
+    private static TicketCreatedEvent created(String requestId) {
+        return new TicketCreatedEvent(CREATED_EVENT_ID, 9L, "螢幕無法顯示", "開機後黑屏", Priority.P2, "NETWORK",
+                requestId);
+    }
+
+    private Message sentCreated() {
+        ArgumentCaptor<Message> captor = ArgumentCaptor.forClass(Message.class);
+        verify(rabbitTemplate).send(eq("ticket.events"), eq("ticket.created"), captor.capture());
+        return captor.getValue();
+    }
+
+    @Test
+    void createdEvent_isSentWithCreatedRoutingKey_eventIdAsMessageId_andRequestIdHeader() throws IOException {
+        publisher.publish(created("req-9"));
+
+        Message message = sentCreated();
+        MessageProperties properties = message.getMessageProperties();
+        assertThat(properties.getContentType()).isEqualTo("application/json");
+        assertThat(properties.getContentEncoding()).isEqualTo("UTF-8");
+        assertThat(properties.getDeliveryMode()).isEqualTo(MessageDeliveryMode.PERSISTENT);
+        assertThat(properties.getMessageId()).isEqualTo(CREATED_EVENT_ID);
+        assertThat((Object) properties.getHeader("X-Request-Id")).isEqualTo("req-9");
+
+        JsonNode json = objectMapper.readTree(new String(message.getBody(), StandardCharsets.UTF_8));
+        assertThat(json.get("eventId").asText()).isEqualTo(CREATED_EVENT_ID);
+        assertThat(json.get("ticketId").isIntegralNumber()).isTrue();
+        assertThat(json.get("ticketId").asLong()).isEqualTo(9L);
+        assertThat(json.get("title").asText()).isEqualTo("螢幕無法顯示");
+        assertThat(json.get("description").asText()).isEqualTo("開機後黑屏");
+        assertThat(json.get("priority").asText()).isEqualTo("P2");
+        assertThat(json.get("category").asText()).isEqualTo("NETWORK");
+        assertThat(json.get("requestId").asText()).isEqualTo("req-9");
+    }
+
+    /** 欄位名稱為 camelCase，只含約定的欄位（architecture.md 5.2），不夾帶 Token 或其他資料。 */
+    @Test
+    void createdEvent_bodyContainsOnlyTheAgreedCamelCaseFields() throws IOException {
+        publisher.publish(created("req-9"));
+
+        JsonNode json = objectMapper.readTree(sentCreated().getBody());
+        List<String> fields = new java.util.ArrayList<>();
+        json.fieldNames().forEachRemaining(fields::add);
+        assertThat(fields).containsExactlyInAnyOrder(
+                "eventId", "ticketId", "title", "description", "priority", "category", "requestId");
+    }
+
+    @Test
+    void createdEvent_withoutRequestAndOptionalFields_sendsNullsAndOmitsHeader() throws IOException {
+        publisher.publish(new TicketCreatedEvent(CREATED_EVENT_ID, 9L, "沒有分類", null, Priority.P3, null, null));
+
+        Message message = sentCreated();
+        assertThat(message.getMessageProperties().getHeaders()).doesNotContainKey("X-Request-Id");
+        JsonNode json = objectMapper.readTree(message.getBody());
+        assertThat(json.get("description").isNull()).isTrue();
+        assertThat(json.get("category").isNull()).isTrue();
+        assertThat(json.get("requestId").isNull()).isTrue();
+    }
+
+    /** 事件物件被誤寫進 log 時也不會帶出標題與描述。 */
+    @Test
+    void createdEvent_toString_omitsTitleAndDescription() {
+        assertThat(created("req-9").toString())
+                .contains(CREATED_EVENT_ID, "9")
+                .doesNotContain("螢幕無法顯示", "開機後黑屏");
+    }
+
+    @Test
+    void createdEvent_brokerFailure_propagatesToCaller() {
+        doThrow(new AmqpConnectException(new java.net.ConnectException("refused")))
+                .when(rabbitTemplate).send(any(String.class), any(String.class), any(Message.class));
+
+        assertThatThrownBy(() -> publisher.publish(created("req-9"))).isInstanceOf(AmqpConnectException.class);
     }
 }

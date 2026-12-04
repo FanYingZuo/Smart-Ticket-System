@@ -2,10 +2,12 @@ package com.smartticket.ticket.entity;
 
 import com.smartticket.ticket.config.BusinessTimeZone;
 import jakarta.persistence.*;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -47,6 +49,38 @@ public class Ticket {
     // 開單人：Keycloak 使用者 ID，即 Token 的 sub（architecture.md 8.1）；建單後不變
     @Column(nullable = false, updatable = false, length = 36)
     private String requesterId;
+
+    // ---- Jev 判斷結果（architecture.md 5.2、5.3、8.1）----
+    // 只由「Jev 判斷結果」訊息經 TicketRepository#updateJevResult 寫入，建單時一律為 NULL；
+    // NULL 表示未判斷，不等於否（6.3）。
+    // updatable = false：一般的實體更新（狀態轉移、分派、轉派）永遠不寫這五欄。否則轉移讀到工單後、提交前
+    // 若 Jev 結果先寫入，提交時會把這五欄覆寫回讀到的舊值（lost update）。
+    // 不產生 setter：程式只能經上述更新查詢寫入，使用者也無法經 API 修改。
+
+    /** Jev 打分：處理難度 1.00～5.00 */
+    @Setter(AccessLevel.NONE)
+    @Column(precision = 3, scale = 2, updatable = false)
+    private BigDecimal difficultyScore;
+
+    /** Jev 打分：緊急程度 1.00～5.00 */
+    @Setter(AccessLevel.NONE)
+    @Column(precision = 3, scale = 2, updatable = false)
+    private BigDecimal urgencyScore;
+
+    /** Jev 打分：影響範圍 1.00～5.00 */
+    @Setter(AccessLevel.NONE)
+    @Column(precision = 3, scale = 2, updatable = false)
+    private BigDecimal impactScore;
+
+    /** Jev 標記：需要主管介入 */
+    @Setter(AccessLevel.NONE)
+    @Column(updatable = false)
+    private Boolean needsEscalation;
+
+    /** Jev 標記：疑似資安事件 */
+    @Setter(AccessLevel.NONE)
+    @Column(updatable = false)
+    private Boolean securityIncident;
 
     private LocalDateTime responseDueAt;
 

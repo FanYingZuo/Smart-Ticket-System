@@ -12,4 +12,9 @@ public class NoOpTicketEventPublisher implements TicketEventPublisher {
     public void publish(TicketStatusChangedEvent event) {
         // 刻意不做事
     }
+
+    @Override
+    public void publish(TicketCreatedEvent event) {
+        // 刻意不做事
+    }
 }
