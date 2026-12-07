@@ -4,6 +4,32 @@
 
 ---
 
+## 2026-12-07（一）討論記錄 #35
+
+**本次完成（/dispatch）：工單查詢 API**
+- 新增 `GET /api/tickets`（分頁、篩選、排序）、`GET /api/tickets/{id}`、`/{id}/transitions`、`/{id}/pauses`，全部回 DTO。建單、轉移、轉派的回應欄位不變
+- 權限與檢查順序放在 `TicketQueryService`。`EMPLOYEE` 與沒有業務角色的 Token 只看得到自己開的工單，回應不出現 Jev 的五個欄位
+- 分數排序以 `CASE WHEN 欄位 IS NULL` 讓 NULL 排最後，不用 `NULLS LAST`
+- 沒有 N+1：以 Hibernate Statistics 測試，清單與歷程的 SQL 敘述數不隨筆數增加
+- tester（JDK 17，`mvn -q test`）通過：ticket-service 967、kb-service 138、notification-service 64、ai-assist-service 25 項，共 1194 項
+- reviewer 一輪通過，沒有必修項目。建議中的三項（三個分數用不同值、沒有 `sub` 的 Token 清單回空、N+1 測試）已補上。之後只改測試，重跑 tester，沒有再做獨立審查
+
+**實作時決定（規格未寫，尚未寫入 architecture.md；reviewer 判斷可接受）：**
+- `assignedTeam` 為空白、`assigneeId` 非正整數時回 400；不存在的組別回空清單
+- `status`、`priority` 只接受大寫列舉名稱；排序方向不分大小寫（同臨時停班清單）
+- 單筆與歷程端點的 `{id}` 不是數字時回 400，早於多業務角色的 403，與狀態轉移 API 相同
+- 沒有 `sub` 的非 `ENGINEER`、`ADMIN` Token，清單回空結果
+
+**審查意見，本次保留：**
+- 歷程 repository 的新方法與既有的 `...Asc` 方法只差 `id` 次要排序。保留無害，日後可合併
+
+**未決事項：**
+- 排序與篩選只在 H2 驗證（6.5 的定案），未對 MySQL 實測
+- 未做 docker 實機驗證與健康檢查（`.env` 缺值的問題見 #33、#34；本次未確認是否已補上）
+- 工作樹有一個 `.env.example` 的修改，不是本次任務產生的，沒有讀取，也沒有納入 commit，請使用者確認後自行處理
+
+---
+
 ## 2026-12-07（一）討論記錄 #34
 
 **本次完成：梳理架構與規劃**

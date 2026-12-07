@@ -73,7 +73,7 @@
   - 目前缺 `NOTIFICATION_DB_PASSWORD`。
   - 之後的任務會再需要 `TICKET_SERVICE_CLIENT_SECRET`、`DASHBOARD_DB_PASSWORD`。
   - `.env.example` 也請手動補上假值；agent 無權讀寫 `.env*`。
-- [ ] 工單查詢 API：
+- [x] 工單查詢 API：
   - 端點：`GET /api/tickets`（分頁、篩選、排序）、`GET /api/tickets/{id}`、`GET /api/tickets/{id}/transitions`、`GET /api/tickets/{id}/pauses`。
   - 權限：`EMPLOYEE` 只看自己開的工單，且回應不出現 Jev 的五個欄位；Jev 欄位的篩選與排序限 `ENGINEER`、`ADMIN`。
   - 分數排序時 NULL 一律排最後。用可攜的寫法：先依「是否為 NULL」排序，再依分數排序。以 H2 測試證明。

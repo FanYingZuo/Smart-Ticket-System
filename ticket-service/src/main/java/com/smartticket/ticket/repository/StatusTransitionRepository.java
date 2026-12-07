@@ -11,6 +11,9 @@ public interface StatusTransitionRepository extends JpaRepository<StatusTransiti
 
     List<StatusTransition> findByTicketIdOrderByChangedAtAsc(Long ticketId);
 
+    /** 轉移歷程查詢用：由舊到新，同時間依 id，順序固定。 */
+    List<StatusTransition> findByTicketIdOrderByChangedAtAscIdAsc(Long ticketId);
+
     /** 該工單最近一次轉入指定狀態的紀錄。 */
     Optional<StatusTransition> findFirstByTicketIdAndToStatusOrderByChangedAtDesc(
             Long ticketId, TicketStatus toStatus);
