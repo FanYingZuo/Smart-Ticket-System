@@ -48,10 +48,11 @@ ai:
     # 呼叫 ticket-service 的連線與讀取逾時
     ticket-service-timeout: 5s
   triage:
-    # 呼叫模型的逾時；逾時視為分類失敗
-    timeout: 10s
+    # 呼叫模型的逾時；逾時視為分類失敗。須小於 ticket-service 的呼叫逾時 ticket.triage.timeout（10s）
+    timeout: 8s
     # estimatedHours 合理上限（小時），須 > 0 且不超過此值
     max-estimated-hours: 200
-    # 白名單須與 ticket-service 設定檔 ticket.assignment.category-teams 的 key 與 teams 的 key 一致
-    categories: [NETWORK, SOFTWARE]
+    # 白名單須與 ticket-service 設定檔 ticket.assignment.category-teams 的 key 與 teams 的 key 一致。
+    # 例外：OTHER 表示不屬於任何專責組別，ticket-service 的對應表刻意不列，由預設組別處理
+    categories: [NETWORK, SOFTWARE, OTHER]
     teams: [general, network, software]

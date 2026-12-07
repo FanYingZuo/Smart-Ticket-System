@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.smartticket.aiassist.triage.TicketTriageService;
 import com.smartticket.aiassist.triage.TriageProperties;
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -22,7 +23,8 @@ class AiAssistContextTest {
     @Test
     void contextLoadsWithWhitelistFromConfig() {
         assertThat(service).isNotNull();
-        assertThat(properties.categories()).containsExactly("NETWORK", "SOFTWARE");
+        assertThat(properties.categories()).containsExactly("NETWORK", "SOFTWARE", "OTHER");
+        assertThat(properties.timeout()).isEqualTo(Duration.ofSeconds(8));
         assertThat(properties.teams()).containsExactly("general", "network", "software");
     }
 }

@@ -36,6 +36,9 @@ services:
       # 刻意不 depends_on keycloak：服務啟動與健康檢查不依賴它。
       KEYCLOAK_ISSUER_URI: http://localhost:8080/realms/smart-ticket
       KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/smart-ticket/protocol/openid-connect/certs
+      # 建單時呼叫 AI 分類用的 Client Credentials（architecture.md 4.1）。取不到 Token 時建單照常成功。
+      KEYCLOAK_TOKEN_URI: http://keycloak:8080/realms/smart-ticket/protocol/openid-connect/token
+      TICKET_SERVICE_CLIENT_SECRET: "${TICKET_SERVICE_CLIENT_SECRET:?請在 .env 設定 TICKET_SERVICE_CLIENT_SECRET，不可為空}"
       SPRING_DATASOURCE_USERNAME: app
       SPRING_DATASOURCE_PASSWORD: "${DB_APP_PASSWORD:?請在 .env 設定 DB_APP_PASSWORD，不可為空}"
       # 建單或狀態轉移提交後發布事件到 RabbitMQ（狀態轉移事件、「工單已建立」事件），並消費「Jev 判斷結果」。
@@ -170,6 +173,8 @@ services:
       KEYCLOAK_TEST_EMPLOYEE_PASSWORD: "${KEYCLOAK_TEST_EMPLOYEE_PASSWORD:?請在 .env 設定 KEYCLOAK_TEST_EMPLOYEE_PASSWORD，不可為空}"
       KEYCLOAK_TEST_ENGINEER_PASSWORD: "${KEYCLOAK_TEST_ENGINEER_PASSWORD:?請在 .env 設定 KEYCLOAK_TEST_ENGINEER_PASSWORD，不可為空}"
       KEYCLOAK_TEST_ADMIN_PASSWORD: "${KEYCLOAK_TEST_ADMIN_PASSWORD:?請在 .env 設定 KEYCLOAK_TEST_ADMIN_PASSWORD，不可為空}"
+      # client ticket-service 的 secret，匯入 realm 時代入設定檔中的同名佔位字串。
+      TICKET_SERVICE_CLIENT_SECRET: "${TICKET_SERVICE_CLIENT_SECRET:?請在 .env 設定 TICKET_SERVICE_CLIENT_SECRET，不可為空}"
       # 第三方登入的 OAuth 用戶端，匯入 realm 時代入 Identity Provider 設定。
       GITHUB_CLIENT_ID: "${GITHUB_CLIENT_ID:?請在 .env 設定 GITHUB_CLIENT_ID，不可為空}"
       GITHUB_CLIENT_SECRET: "${GITHUB_CLIENT_SECRET:?請在 .env 設定 GITHUB_CLIENT_SECRET，不可為空}"

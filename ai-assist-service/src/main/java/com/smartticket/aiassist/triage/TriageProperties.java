@@ -13,7 +13,7 @@ public record TriageProperties(
         List<String> teams) {
 
     public TriageProperties {
-        timeout = timeout == null ? Duration.ofSeconds(10) : timeout;
+        timeout = timeout == null ? Duration.ofSeconds(8) : timeout;
         maxEstimatedHours = maxEstimatedHours == null ? 200.0 : maxEstimatedHours;
         categories = categories == null ? List.of() : List.copyOf(categories);
         teams = teams == null ? List.of() : List.copyOf(teams);

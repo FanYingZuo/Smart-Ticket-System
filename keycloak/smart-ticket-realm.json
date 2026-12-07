@@ -8,10 +8,27 @@
     "realm": [
       { "name": "EMPLOYEE", "description": "員工" },
       { "name": "ENGINEER", "description": "工程師" },
-      { "name": "ADMIN", "description": "管理者（兼主管）" }
+      { "name": "ADMIN", "description": "管理者（兼主管）" },
+      { "name": "SERVICE", "description": "服務帳號（非業務角色，只指派給服務帳號）" }
     ]
   },
   "clients": [
+    {
+      "clientId": "ticket-service",
+      "name": "ticket-service（服務帳號：Client Credentials）",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${TICKET_SERVICE_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": true,
+      "redirectUris": [],
+      "webOrigins": []
+    },
     {
       "clientId": "admin-cli",
       "name": "${client_admin-cli}",
@@ -98,6 +115,12 @@
     }
   ],
   "users": [
+    {
+      "username": "service-account-ticket-service",
+      "enabled": true,
+      "serviceAccountClientId": "ticket-service",
+      "realmRoles": ["SERVICE"]
+    },
     {
       "id": "11111111-1111-4111-8111-111111111111",
       "username": "test-employee",

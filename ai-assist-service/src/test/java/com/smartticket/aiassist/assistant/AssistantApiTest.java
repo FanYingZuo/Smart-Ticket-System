@@ -252,6 +252,20 @@ class AssistantApiTest {
         assertThat(MODEL_REQUESTS).isEmpty();
     }
 
+    /** 沒有業務角色（含服務帳號的 SERVICE）一律 403（architecture.md 4.1）。 */
+    @Test
+    void tokenWithoutBusinessRoleIsForbidden() throws Exception {
+        for (List<String> roles : List.of(List.<String>of(), List.of("SERVICE"), List.of("offline_access"))) {
+            String token = "Bearer " + TestTokens.sign(TestTokens.claims()
+                    .claim("realm_access", Map.of("roles", roles))
+                    .build());
+            assertError(chat(COMMAND, token), 403, "FORBIDDEN");
+        }
+        String noRealmAccess = "Bearer " + TestTokens.sign(TestTokens.claims().claim("realm_access", null).build());
+        assertError(chat(COMMAND, noRealmAccess), 403, "FORBIDDEN");
+        assertThat(MODEL_REQUESTS).isEmpty();
+    }
+
     private HttpResponse<String> chat(String message, String authorization) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(
                         URI.create("http://localhost:" + port + "/api/assistant/chat"))

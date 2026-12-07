@@ -79,7 +79,7 @@
   - 分數排序時 NULL 一律排最後。用可攜的寫法：先依「是否為 NULL」排序，再依分數排序。以 H2 測試證明。
   - 檢查順序：多個業務角色 → 限定參數 403 → 參數值 400；排序方向的預設值依 9.1。
   - 規格見 architecture.md 9.1「工單查詢 API」、4.1、6.5。
-- [ ] AI 分類接入建單與服務間驗證（Client Credentials）：
+- [x] AI 分類接入建單與服務間驗證（Client Credentials）：
   - Keycloak realm 檔：新增 confidential client `ticket-service`（只有 service account）與 realm 角色 `SERVICE`。secret 以 `${TICKET_SERVICE_CLIENT_SECRET}` 代入，compose 的 keycloak 與 ticket-service 傳入此變數（必填）。
   - ai-assist-service：
     - 新增 `POST /internal/triage`，只限 `SERVICE`。

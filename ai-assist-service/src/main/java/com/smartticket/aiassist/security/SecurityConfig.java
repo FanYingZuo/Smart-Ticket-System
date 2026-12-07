@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -29,7 +30,8 @@ import java.util.Objects;
 
 /**
  * 以 OAuth2 Resource Server 驗證 Keycloak 發出的 JWT（architecture.md 4.1）：不使用 session、不發 Token。
- * 過濾鏈只要求「已通過身分驗證」；角色檢查在 Controller 呼叫模型之前執行。
+ * {@code /internal/**} 只接受 {@code SERVICE} 角色；其他路徑的過濾鏈只要求「已通過身分驗證」，
+ * 角色檢查在 Controller 呼叫模型之前執行。
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
@@ -38,6 +40,9 @@ public class SecurityConfig {
 
     /** 經 API 的操作以此 claim 作為操作者（architecture.md 9.3），缺少時視為無效 Token。 */
     public static final String USERNAME_CLAIM = "preferred_username";
+
+    /** 服務帳號的角色，不是業務角色（architecture.md 4.1）。 */
+    private static final String SERVICE_ROLE = "SERVICE";
 
     private static final String TOKEN_TYPE_CLAIM = "typ";
     private static final String ACCESS_TOKEN_TYPE = "Bearer";
@@ -66,11 +71,16 @@ public class SecurityConfig {
                 .authorizeHttpRequests(authorize -> authorize
                         // error dispatch 只是產生原本那個請求的錯誤回應；直接請求 /error 仍需要 Token
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .requestMatchers("/internal/**").access((authentication, context) ->
+                                new AuthorizationDecision(authentication.get().getPrincipal() instanceof Jwt jwt
+                                        && RealmRoles.of(jwt).contains(SERVICE_ROLE)))
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(resourceServer -> resourceServer
                         .authenticationEntryPoint(entryPoint)
                         .jwt(Customizer.withDefaults()))
-                .exceptionHandling(handling -> handling.authenticationEntryPoint(entryPoint))
+                .exceptionHandling(handling -> handling
+                        .authenticationEntryPoint(entryPoint)
+                        .accessDeniedHandler(new ForbiddenHandler(objectMapper)))
                 // 只接受 Authorization header 的 Bearer Token、不用 cookie 認證，因此不需要 CSRF 防護
                 .csrf(AbstractHttpConfigurer::disable)
                 .requestCache(AbstractHttpConfigurer::disable)

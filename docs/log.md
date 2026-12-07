@@ -4,6 +4,37 @@
 
 ---
 
+## 2026-12-07（一）討論記錄 #36
+
+**本次完成（/dispatch）：AI 分類接入建單與服務間驗證（Client Credentials）**
+- Keycloak realm 檔新增角色 `SERVICE`、confidential client `ticket-service`（只開 service account，secret 為 `${TICKET_SERVICE_CLIENT_SECRET}`）
+- ai-assist-service：新增 `POST /internal/triage`（只限 `SERVICE`）；模型逾時改 8 秒；分類白名單加 `OTHER`；chat 改為須帶一個業務角色
+- ticket-service：建單時在交易外呼叫分類（逾時 10 秒，取 Token 逾時 3 秒、有快取）。成功採用 AI 結果，失敗退回請求的值，建單不因此失敗
+- compose 傳入 `TICKET_SERVICE_CLIENT_SECRET`（必填）與 `KEYCLOAK_TOKEN_URI`；README 補上既有 realm 的手動步驟
+- 使用者在對話框中定案並授權寫入 architecture.md：token 位址用 `KEYCLOAK_TOKEN_URI`（4.1）；分類回應的 category 缺少、空白或超過 255 字時整筆視為失敗（5.1）
+- tester（JDK 17，`mvn -q test`）通過：ticket-service 1031、kb-service 138、notification-service 64、ai-assist-service 40 項，共 1273 項
+- implementer 以一次性的 Keycloak 26.8.2 容器匯入 realm 檔實測（假值，用完移除，未動既有容器與 Volume）：client credentials 可取得 Token，內容符合 4.1；帳密換 Token 與瀏覽器登入被拒
+- reviewer 一輪通過，沒有必修項目。已補：README 兩句說明、「Token 沒有 `sub` 時 403 且不呼叫 AI」的測試。之後只改這兩處，重跑 tester，沒有再做獨立審查
+
+**實作時決定（規格未寫，尚未寫入 architecture.md；reviewer 判斷可接受）：**
+- `created_at` 在分類完成後的交易內取得，分類等待時間（最多約 13 秒）不計入 SLA
+- 分類 prompt 加一句「不屬於任何專責類別時選 `OTHER`」
+- ai-assist-service 的模型呼叫執行緒帶入 MDC，期間的 log 有 request id
+
+**審查意見，本次保留：**
+- chat 的角色檢查在請求驗證之後：沒有業務角色又送不合法內容時回 400。規格未定此端點的順序，兩種情況都不會呼叫模型
+- ai-assist-service 回 401 時，ticket-service 不丟棄快取的 Token，到期後自行恢復（預設約 5 分鐘）
+- chat 的角色規則放在 Controller，沿用既有做法
+
+**未決事項：**
+- **模型重試次數（下一個任務前須定案）**：ai-assist-service 沒有設定 `spring.ai.retry`。依 reviewer 與 implementer 的判斷（未實跑），Spring AI 預設會多次退避重試，逾時後也不會中斷執行緒；OpenAI 故障時分類的 4 條執行緒可能長時間被占住。建單不受影響（退回請求的值）。併入「ai-assist-service 容器化與日誌」處理
+- **使用者須手動處理**：`.env` 與 `.env.example` 加 `TICKET_SERVICE_CLIENT_SECRET`（缺值時整個 compose 無法啟動）；既有 Keycloak 依 README 新增 client 與角色
+- 未做 `docker compose up`、健康檢查、兩服務間的端到端呼叫與真實 OpenAI 呼叫
+- README 的管理主控台步驟未在介面上實際走過
+- `.env.example` 仍有未提交的修改，沒有讀取，也沒有納入 commit
+
+---
+
 ## 2026-12-07（一）討論記錄 #35
 
 **本次完成（/dispatch）：工單查詢 API**

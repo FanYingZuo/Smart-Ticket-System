@@ -39,6 +39,7 @@
    | `GITHUB_CLIENT_SECRET` | GitHub OAuth App 的 Client Secret |
    | `GOOGLE_CLIENT_ID` | Google OAuth 用戶端的 Client ID |
    | `GOOGLE_CLIENT_SECRET` | Google OAuth 用戶端的用戶端密鑰 |
+   | `TICKET_SERVICE_CLIENT_SECRET` | Keycloak client `ticket-service` 的 secret，ticket-service 呼叫 AI 分類用（見「服務帳號與 AI 分類」）。自行產生一段夠長的隨機英數字 |
 
    - 任何一個變數缺少或為空，`docker compose up` 會直接報錯並停止。
    - 只想執行系統、不使用第三方登入時，上面四個 `GITHUB_*`、`GOOGLE_*` 變數填任意非空的假值即可啟動（第三方登入按鈕仍會顯示，但無法登入成功）。注意 realm 匯入時就會代入這些假值，之後只在 `.env` 改成真值不會生效，處理方式見「第三方登入」的「建立 OAuth 用戶端」與「已匯入過 realm 的環境：重新匯入」。
@@ -109,6 +110,7 @@ ticket-service 與 kb-service 以 OAuth2 Resource Server 驗證 Keycloak 發出�
 - 除 `/actuator/health` 外，所有請求都要帶 `Authorization: Bearer <access token>`；沒帶或無效回 401（`{"code":"UNAUTHORIZED","message":...}`）。
 - ticket-service 以 Token 的 `preferred_username` 作為操作者，缺少此值的 Token 視為無效。
 - ticket-service 的狀態轉移 API 依角色與工單關係檢查權限（見下方「角色權限」）。kb-service 目前沒有業務 API。
+- ai-assist-service 的 `POST /api/assistant/chat` 須帶一個業務角色，沒有或兩個以上都回 403；`/internal/**` 只接受 `SERVICE` 角色。
 - 服務啟動與健康檢查不需要 Keycloak。驗證金鑰在第一次收到 Token 時才向 Keycloak 取得；取不到時帶 Token 的請求回 500，並寫一筆 `ERROR` 紀錄。
 - 含分號、編碼換行等可疑字元的網址會被 Spring Security 以 400 拒絕。
 
@@ -147,7 +149,8 @@ ticket-service 與 kb-service 以 OAuth2 Resource Server 驗證 Keycloak 發出�
 
 | 項目 | 說明 |
 |---|---|
-| 角色 | `EMPLOYEE`、`ENGINEER`、`ADMIN`，每個帳號只給一個業務角色 |
+| 角色 | 業務角色 `EMPLOYEE`、`ENGINEER`、`ADMIN`，每個帳號只給一個；另有只指派給服務帳號的 `SERVICE`（不是業務角色） |
+| `ticket-service` | confidential client，只啟用 service account（client credentials），不允許瀏覽器登入與帳號密碼換 Token；secret 由 `.env` 的 `TICKET_SERVICE_CLIENT_SECRET` 代入 |
 | 測試帳號 | `test-employee`、`test-engineer`、`test-admin`，密碼由 `.env` 的 `KEYCLOAK_TEST_*_PASSWORD` 代入 |
 | 測試帳號的使用者 ID | 固定值（即 Token 的 `sub`）：`test-employee` 為 `11111111-1111-4111-8111-111111111111`、`test-engineer` 為 `22222222-2222-4222-8222-222222222222`、`test-admin` 為 `33333333-3333-4333-8333-333333333333`。ticket-service 的 5 筆測試工單以 `test-employee` 為開單人 |
 | `smart-ticket-web` | 主要 client（public），只允許 Authorization Code + PKCE（S256）；redirect URI 為 `http://localhost:3000/callback` 與 `http://127.0.0.1:3000/callback`（目前尚無前端） |
@@ -162,13 +165,41 @@ Keycloak 的 8080 埠只綁定 `127.0.0.1`，只有本機能連（開發模式�
 - 新增工程師時，在管理主控台指派 `ENGINEER` 角色並填入 `engineer_id`（正整數）。Keycloak 只檢查格式，**不檢查是否重複**，須由管理員確保不重複。
 - Token 的 issuer 固定為 `http://localhost:8080/realms/smart-ticket`（`docker-compose.yml` 的 `KC_HOSTNAME`）。服務端可用環境變數覆寫：`KEYCLOAK_ISSUER_URI`（須與 Token 的 `iss` 完全相同）、`KEYCLOAK_JWK_SET_URI`（服務取得驗證金鑰的網址；compose 內走容器網路 `http://keycloak:8080/...`）。本機直接執行服務時，預設值即指向 `localhost:8080`。
 
+### 服務帳號與 AI 分類
+
+建單時，ticket-service 在資料庫交易之外呼叫 ai-assist-service 的 `POST /internal/triage` 做 AI 分類，使用 client `ticket-service` 以 Client Credentials 取得的 Token（角色 `SERVICE`），並帶同一個 `X-Request-Id`。
+
+- 成功時工單的 `category`、`priority`、`suggestedTeam` 採用 AI 結果；失敗時採用建單請求的 `priority`、`category`，建單照常成功。
+- 失敗時 ticket-service 記一行 log，只有失敗類型：取不到 Token 或回 401／403 屬設定錯誤，記 `ERROR`；其他記 `WARN`。
+- 最壞情況下建單多等約 13 秒（取 Token 3 秒加分類 10 秒）。
+- **ai-assist-service 尚未納入 docker-compose**：在此之前，compose 環境建單一律採用請求的值，並記 `WARN`（client 尚未設定好時則是 `ERROR`）。
+
+| 環境變數 | 必填 | 預設值 | 說明 |
+|---|---|---|---|
+| `TICKET_SERVICE_CLIENT_SECRET` | 是（compose 缺值時無法啟動） | 無 | client `ticket-service` 的 secret；Keycloak 匯入 realm 與 ticket-service 使用同一個值 |
+| `KEYCLOAK_TOKEN_URI` | 否 | `http://localhost:8080/realms/smart-ticket/protocol/openid-connect/token` | ticket-service 取 Token 的位址；compose 已固定傳入容器網路位址，不需寫進 `.env` |
+| `AI_ASSIST_URL` | 否 | `http://localhost:8084` | ai-assist-service 位址，供本機直接執行時使用；docker-compose 目前尚未傳入此變數 |
+
+#### 既有 realm 手動新增 `ticket-service`
+
+realm 已匯入過的環境不會自動套用新的 client 與角色。先在 `.env` 補上 `TICKET_SERVICE_CLIENT_SECRET`，執行 `docker compose up -d --build`，再於管理主控台 http://localhost:8080/admin 操作（先確認左上方的 realm 是 `smart-ticket`）：
+
+1. 「Realm roles」→「Create role」，名稱 `SERVICE`。
+2. 「Clients」→「Create client」：Client type 選 OpenID Connect，Client ID 填 `ticket-service`。下一步開啟「Client authentication」，「Authentication flow」只勾「Service accounts roles」，取消「Standard flow」與「Direct access grants」，其餘保持未勾選後儲存。Client scopes 沿用預設（須保有 `basic`、`profile`、`roles`）。
+3. 進入該 client 的「Service accounts roles」→「Assign role」，指派 realm 角色 `SERVICE`。不要把 `SERVICE` 指派給其他帳號、群組或預設角色。
+   - 「Assign role」視窗可能預設只列 client 角色，需切換成 realm roles 才看得到 `SERVICE`（此點未在 UI 實測）。
+   - 剛指派角色時，ticket-service 已快取的舊 Token 最多約 5 分鐘後才換新；想立即生效可重啟 ticket-service。
+4. secret 須與 `.env` 的 `TICKET_SERVICE_CLIENT_SECRET` 相同。管理主控台的「Credentials」分頁只能由 Keycloak 產生 secret：按「Regenerate」後把新值填回 `.env`，再執行 `docker compose up -d` 讓 ticket-service 讀到。不要把 secret 貼到其他檔案、log 或 commit。
+
+也可以依下一節刪除 realm 後重新匯入，匯入時會直接套用 `.env` 的值（注意會刪除手動建立的內容）。
+
 ### 已匯入過 realm 的環境：重新匯入
 
 加入固定使用者 ID 之前匯入的 realm，測試帳號的 ID 是 Keycloak 隨機產生的，與測試工單的 `requester_id` 對不上（例如 `test-employee` 無法結案自己的測試工單）。`docker-compose.yml` 將 `./keycloak` 唯讀掛載到容器的匯入目錄，並以 `start-dev --import-realm` 啟動：每次啟動都會讀取設定檔，但只在 `smart-ticket` realm 不存在時匯入。因此要先刪除 realm。realm 資料存在 MySQL 的 `keycloak_db`，不需要刪除任何 Volume，也**不要**使用 `docker compose down -v`。
 
 > **注意：** 刪除 realm 會一併刪除其中**所有手動建立或修改的內容**，包括自行新增的帳號、第三方登入自動建立的帳號、角色指派、`engineer_id`、修改過的密碼、client 與手動調整過的第三方登入等設定，且無法復原。需要保留的內容請先自行記下，匯入後重新設定。先前建立、`requester_id` 指向舊帳號 ID 的工單，也不會自動改成新 ID。
 
-1. 確認 `.env` 內三個 `KEYCLOAK_TEST_*_PASSWORD` 與四個第三方登入變數（`GITHUB_*`、`GOOGLE_*`）已填好（重新匯入時套用目前的值）。
+1. 確認 `.env` 內三個 `KEYCLOAK_TEST_*_PASSWORD`、四個第三方登入變數（`GITHUB_*`、`GOOGLE_*`）與 `TICKET_SERVICE_CLIENT_SECRET` 已填好（重新匯入時套用目前的值）。
 2. 開啟管理主控台 http://localhost:8080/admin ，以 `admin` 登入。
 3. 在左上方的 realm 選單切換到 `smart-ticket`。**確認選到的不是 `master`。**
 4. 進入「Realm settings」，由右上角的「Action」選單選「Delete」並確認。
@@ -363,6 +394,7 @@ docker compose down -v
 - Spring Data JPA + MySQL 8.0
 - Spring Boot Actuator（健康檢查）
 - Spring Security OAuth2 Resource Server（驗證 Keycloak 的 JWT）
+- Spring Security OAuth2 Client（ticket-service 以 Client Credentials 取得服務身分 Token）
 - Spring AMQP（RabbitMQ 事件發布與消費、重試與死信佇列）
 - Docker + Docker Compose（multi-stage build）
 - Lombok

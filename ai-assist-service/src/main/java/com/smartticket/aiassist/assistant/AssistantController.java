@@ -1,11 +1,10 @@
 package com.smartticket.aiassist.assistant;
 
+import com.smartticket.aiassist.security.RealmRoles;
 import com.smartticket.aiassist.web.ApiException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
-import java.util.Collection;
-import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -33,16 +32,18 @@ public class AssistantController {
 
     @PostMapping("/chat")
     public ChatReply chat(@Valid @RequestBody ChatRequest request, @AuthenticationPrincipal Jwt jwt) {
-        requireAtMostOneBusinessRole(jwt);
+        requireOneBusinessRole(jwt);
         return service.chat(request.message(), jwt.getTokenValue());
     }
 
-    /** 帶兩個以上業務角色一律 403（architecture.md 4.1）；在呼叫模型與其他服務之前檢查。 */
-    private static void requireAtMostOneBusinessRole(Jwt jwt) {
-        if (jwt.getClaims().get("realm_access") instanceof Map<?, ?> access
-                && access.get("roles") instanceof Collection<?> roles
-                && BUSINESS_ROLES.stream().filter(role -> roles.contains(role)).count() > 1) {
+    /** 須帶一個業務角色：沒有或兩個以上都回 403（architecture.md 4.1）；在呼叫模型與其他服務之前檢查。 */
+    private static void requireOneBusinessRole(Jwt jwt) {
+        long count = RealmRoles.of(jwt).stream().filter(BUSINESS_ROLES::contains).count();
+        if (count > 1) {
             throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "帳號角色設定錯誤，請聯絡系統管理員");
+        }
+        if (count == 0) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "沒有權限執行此操作");
         }
     }
 }

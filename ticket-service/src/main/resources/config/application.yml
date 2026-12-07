@@ -50,6 +50,19 @@ management:
       enabled: false
 
 ticket:
+  triage:
+    # 建單時呼叫 ai-assist-service 做 AI 分類（architecture.md 4.1、5.1），在建單交易之外執行。
+    # false 時不呼叫，直接採用建單請求的值且不記 WARN；供測試使用。
+    enabled: true
+    url: ${AI_ASSIST_URL:http://localhost:8084}
+    # 分類呼叫的整體逾時；須大於 ai-assist-service 的 ai.triage.timeout
+    timeout: 10s
+    # 取 Token 的連線與讀取逾時
+    token-timeout: 3s
+    # Keycloak token 端點。只指定端點、不做 issuer 探索，啟動不需要連到 Keycloak。
+    token-uri: ${KEYCLOAK_TOKEN_URI:http://localhost:8080/realms/smart-ticket/protocol/openid-connect/token}
+    # client ticket-service 的 secret，只從環境變數讀取；未設定時取不到 Token，建單改用請求的值並記 ERROR
+    client-secret: ${TICKET_SERVICE_CLIENT_SECRET:}
   events:
     # RabbitMQ 總開關，同時控制以下三件事（architecture.md 4、5.2、6.4）：
     #   1. 發布狀態轉移事件與「工單已建立」事件（交易提交後才發布）

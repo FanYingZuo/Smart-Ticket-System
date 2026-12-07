@@ -165,6 +165,7 @@
   - ticket-service 以 `spring-boot-starter-oauth2-client` 取得並快取 Token，過期前自動更新。
   - 取 Token 的請求須設逾時，連線與讀取各 3 秒（`ticket.triage.token-timeout`）。框架預設的 token client 沒有逾時，Keycloak 卡住時建單會一直等。
   - Token 有快取，平常只多一次分類呼叫；最壞情況下，建單多等「取 Token 3 秒加分類 10 秒」。
+  - token 端點的位址由環境變數 `KEYCLOAK_TOKEN_URI` 設定（2026-12-07 定案）。本機預設 `http://localhost:8080/realms/smart-ticket/protocol/openid-connect/token`；compose 傳入下一行的容器位址，不需寫進 `.env`。
   - 容器內向 `http://keycloak:8080/realms/smart-ticket/protocol/openid-connect/token` 取得。Token 的 issuer 仍是 `KC_HOSTNAME`（`http://localhost:8080/realms/smart-ticket`），接收端照常驗證簽章、issuer 與有效期限。
 - **接收端**：`/internal/**` 只接受帶 `SERVICE` 角色的 Token。缺 Token 或 Token 無效回 401，角色不符回 403。
 - **已匯入 realm 的環境**：realm 只在不存在時匯入，新的 client、角色與服務帳號的角色指派不會自動套用，須依 README 在管理主控台手動新增。
@@ -291,6 +292,7 @@
    - 總開關：`ticket.triage.enabled`，預設 `true`；`false` 時不呼叫，直接走失敗時的處理但不記 WARN，供測試使用。
 3. 成功時，`category`、`priority`、`suggested_team` 採用 AI 結果，請求帶的 `category` 不採用。ticket-service 會再檢查一次：
    - priority 不是 P1–P3：整筆視為分類失敗。
+   - category 缺少、空白或超過 255 字：整筆視為分類失敗（2026-12-07 定案）。
    - suggestedTeam 不是已設定的組別：存 NULL。
    - category 不在對應表（例如 `OTHER`）：依 3.4 使用預設組別。
 4. 失敗時，priority、category 用請求帶的值，`suggested_team` 為 NULL。失敗包括逾時、非 200 回應、取不到 Token、ai-assist-service 未啟動：
@@ -1062,3 +1064,4 @@ ticket_sla_views                          -- CQRS 讀取模型，每張工單一
 | 2026-12-04 | 定案 Jev 結果訊息格式：routing key 為 `ticket.created`、`ticket.jev.result`，JSON 欄位用 camelCase，分數由 ai-assist-service 換算後送出，超出範圍的分數存 `NULL` 並記 WARN（5.2、5.3）；第 7 節勾選 RabbitMQ 消費失敗策略 |
 | 2026-12-04 | 定案 Jev 兩種訊息帶 `eventId` 並列出完整欄位，定案兩個消費佇列與死信佇列名稱（沿用 notification-service 的命名）（5.2） |
 | 2026-12-07 | 梳理里程碑二、三的完整規格。定案內容：<br>• AI 分類接入建單：交易外同步呼叫，失敗退回請求的值。<br>• 服務間驗證：Client Credentials（client `ticket-service`、角色 `SERVICE`），代使用者的呼叫轉傳 Token。<br>• RAG (b)(c)(d) 的索引、搜尋、補索引、問答與已結案工單收錄。<br>• Jev (b)(c) 先依概念格式實作。<br>• dashboard-service：讀取模型、事件快照與版本、兩個 API。<br>• 工單查詢 API、7 天自動結案、SpringDoc、JaCoCo、JPA Auditing、ai-assist-service 容器化與日誌。<br>補記已實作的轉派 API、AI 端點、錯誤碼與 notification_db。新增 2.1 連接埠表、6.5、8.3～8.5、9.4～9.6 與第 10 節；修訂紀錄由第 10 節改為第 11 節。<br>審查後追加定案：<br>• 分類新增 `OTHER`（走預設組別）。<br>• chat 改為須帶一個業務角色。<br>• Jev (c) 判斷與回答都用全部 Top-K。<br>• kb-service 啟動不依賴 Chroma（延後初始化）。<br>• 取 Token 逾時 3 秒。<br>• NULL 排序改用可攜寫法。<br>• 查詢 API 的檢查順序與排序方向。<br>• `suggestedTeam` 只供顯示。<br>（第 1～4、4.1、4.2、5.1、5.2、5.4、6.3～6.5、第 7～11 節） |
+| 2026-12-07 | 定案取 Token 的位址由 `KEYCLOAK_TOKEN_URI` 設定（4.1）；分類回應的 category 缺少、空白或超過 255 字時，整筆視為分類失敗（5.1） |

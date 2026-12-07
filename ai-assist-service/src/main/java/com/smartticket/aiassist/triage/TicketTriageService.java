@@ -11,6 +11,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -35,6 +36,7 @@ public class TicketTriageService {
             工單描述：{description}
 
             可選類別（category 只能從中選一個）：{categories}
+            不屬於任何專責類別時，category 選 OTHER，不要硬套其他類別。
             可選組別（suggestedTeam 只能從中選一個）：{teams}
             優先級（priority）只能是 P1、P2、P3 其中之一，P1 最緊急。
             estimatedHours 為預估處理工時（小時），必須是正數。
@@ -99,13 +101,22 @@ public class TicketTriageService {
     }
 
     private String callModel(Prompt prompt) throws Exception {
+        // 模型呼叫在另一個執行緒，帶過 MDC 讓這段期間的 log 也有 request id（architecture.md 4.2）
+        Map<String, String> context = MDC.getCopyOfContextMap();
         CompletableFuture<String> future = CompletableFuture.supplyAsync(() -> {
-            ChatResponse response = chatModel.call(prompt);
-            if (response == null || response.getResult() == null) {
-                return null;
+            if (context != null) {
+                MDC.setContextMap(context);
             }
-            AssistantMessage output = response.getResult().getOutput();
-            return output == null ? null : output.getText();
+            try {
+                ChatResponse response = chatModel.call(prompt);
+                if (response == null || response.getResult() == null) {
+                    return null;
+                }
+                AssistantMessage output = response.getResult().getOutput();
+                return output == null ? null : output.getText();
+            } finally {
+                MDC.clear();
+            }
         }, executor);
         try {
             return future.get(properties.timeout().toMillis(), TimeUnit.MILLISECONDS);
