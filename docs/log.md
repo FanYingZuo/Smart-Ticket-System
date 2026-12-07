@@ -4,6 +4,99 @@
 
 ---
 
+## 2026-12-07（一）討論記錄 #34
+
+**本次完成：梳理架構與規劃**
+
+盤點出的缺口（實作前未定案，或沒有對應任務）：
+1. 沒有工單查詢 API（清單、詳情、轉移歷程、停表歷程），也沒有任務（#30）。
+2. AI 分類（Structured Output）沒有接入建單，也沒有端點（#27）。
+3. 沒有服務間的 Client Credentials，這是作業要求。
+4. ai-assist-service 不在 compose：沒有 Dockerfile、沒有日誌分層，規格也沒寫連接埠（#27、#28）。
+5. 沒有 JaCoCo 與覆蓋率目標；SpringDoc 沒有寫進規格。
+6. 沒有 JPA Auditing，這是作業要求。
+7. 7 天自動結案沒有實作，也沒有任務。
+8. dashboard-service 沒有規格：狀態轉移事件缺少統計需要的資料，轉派也不發事件（#28）。
+9. RAG (b)(c)(d) 的細節未定（#32）。另外，刪掉的種子文章重啟後會復活，種子文章也不會進索引（#29）。
+10. 進度表沒有排入 m2、m3 的 tag 期限。
+11. 已實作的決定沒有寫回 architecture.md：轉派 API、錯誤碼、chat 端點、8084、OpenAI 模型、notification_db（#26～#30）。
+12. checklist 的「Jev 失敗時降級為規則式分派」與現行設計衝突。
+
+使用者在兩個選擇題對話框中定案，全部採用推薦選項：
+- **AI 分類**：由 AI 決定 category、priority、suggestedTeam，請求填的值作為失敗時的備援。在交易外同步呼叫，逾時 10 秒。
+- **服務間驗證**：系統發起的呼叫用 Client Credentials（client `ticket-service`、角色 `SERVICE`）；代使用者的呼叫轉傳使用者的 Token。
+- **任務順序**：m2 必做的項目優先（見 progress.md）。
+- **Jev**：先依概念格式實作，實測後只改轉換類別。逾時：Jev (b) 10 秒、Jev (c) 5 秒。
+- **RAG 索引與問答**：採用推薦規格，包括 collection、切段、搜尋 API、補索引 API、門檻 0.4、Top-K 4。
+- **歷史工單**：只收已結案的工單，以 `ticket.closed` 事件送出內容。
+- **儀表板**：事件帶工單快照與版本號；讀取模型 `ticket_sla_views`；兩個 API。
+- **其餘全部採用推薦**：查詢 API、ai-assist 容器化、SpringDoc、JaCoCo（m2 40%、m3 60%）、JPA Auditing、7 天自動結案。
+
+經使用者授權修改的文件：
+- `docs/architecture.md`：
+  - 寫入上述決定，並補記已實作的部分。
+  - 新增 2.1、6.5、8.3～8.5、9.4～9.6 與第 10 節「品質、文件與部署」。
+  - 修訂紀錄由第 10 節改為第 11 節。較早紀錄中的「第 10 節新增一行」指的是修訂紀錄。
+- `docs/progress.md`：
+  - 重排任務，新增「里程碑二衝刺（12/7–12/10）」作為目前階段，以及「里程碑三（12/11–12/20）」。
+  - 補上【人工】項目與 tag 期限，新增【文件】標記。
+- `docs/checklist.md`：改寫 Jev 降級那一項。
+- `.claude/commands/dispatch.md`：
+  - 步驟 1 改為派工前先找缺口；有缺口就用一次選擇題問完，回答後不再停下來。
+  - 依審查意見補充：選項說明寫明會寫入 architecture.md，選擇即授權；「不再停下」只適用已回答的事項；步驟 4 告知 reviewer 哪些 docs 修改已獲授權。
+  - 依第三個對話框的決定：步驟 3 改為執行 CLAUDE.md 規定的驗證指令。
+- 依第三個對話框的決定修改：
+  - `CLAUDE.md`「驗證」：JaCoCo 門檻設定後改跑 `mvn -q verify`；8084、8085 進入 compose 後加入健康檢查。
+  - `.claude/agents/tester.md`：執行總管指定的驗證指令，並逐模組回報覆蓋率。
+
+Chroma 相容性初步檢查（只讀 jar，未實際連線）：
+- Spring AI 1.0.0 的 Chroma 客戶端使用 v2 API（`/api/v2/tenants/{tenant}/databases/{db}/collections...`），建立 collection 時帶 `hnsw:space`。
+- 新增與刪除的路徑變數叫 `{collection_name}`，計數與查詢叫 `{collection_id}`。實際帶入的值須實測確認。
+
+**reviewer 審查（一輪，只讀）：** 3 項必修、約 25 項建議，已全部修正或寫入規格。
+- 必修 1：查詢 API 原寫「不透露工單是否存在」，與「先 404 再 403」矛盾。改為沿用 4.1 的檢查順序，可分辨工單是否存在列為已知限制。
+- 必修 2：chat 寫成「須帶一個業務角色」，但實際上沒有業務角色也能呼叫。已問使用者，決定改為須帶一個業務角色。
+- 必修 3：3.4 寫「選組由 suggestedTeam／category 負責」，與 8.1 的「suggestedTeam 只供顯示」相反。改為以 category 選組，與規則式分派的既有定案一致。
+- 建議項中依既有慣例直接寫入規格的：
+  - 查詢 API：檢查順序（限定參數的 403 先於 400），排序方向的預設值（同臨時停班清單）。
+  - NULL 排序改用可攜寫法，H2 測試即可證明 MySQL 的行為。
+  - 取 Token 的逾時 3 秒；服務帳號 Token 須通過現有 JwtDecoder，client scope 須含 basic、profile、roles。
+  - ai-assist 容器內聽 8080，以及 compose 要傳入的環境變數。
+  - chat 的 `action.code` 可能值（含 `INVALID_ARGUMENT`）。
+  - 「未設定 `OPENAI_API_KEY` 仍可啟動」改註明尚未實作，由容器化任務處理。
+  - 修正多處用詞：BeanOutputConverter 的註解、查詢腳本涵蓋的服務、事件的 `X-Request-Id` 只在有 request id 時才帶、dashboard 快照不含 title 與 description。
+  - metadata 的 category 為 null 時省略。
+  - Compose 驗收的做法：先停止既有專案，log Volume 會沿用。
+  - progress.md：【人工】項目移到需要的位置；rag-eval 改標【人工】【文件】；Jev 實測取代準備階段的兩項。
+  - ticket-service 與 kb-service 共用 `app` 帳號，列為已知弱點，留給架構文件 v2。
+- 總管更正自己的錯誤：先前把 kb-service 寫成「compose 中等 Chroma healthy」，與使用者定案的「不依賴 Chroma」不符（審查項 D2 也指出 Spring AI 啟動時會連 Chroma）。改為不 `depends_on` chroma、向量庫延後到第一次使用時才初始化、啟動補索引時重試。
+- 使用者在第三個對話框中定案，全部採用推薦選項：
+  - 分類新增 `OTHER`，走預設組別。
+  - chat 改為須帶一個業務角色。
+  - Jev (c) 判斷與回答都用全部 Top-K，不再套門檻。
+  - 驗證流程寫入 CLAUDE.md，條件式生效。
+- 其他：
+  - 審查期間有人移除了本則的「使用者要求」那一行，保留這個修改，只補回空行。
+  - #27 中有一個 `sk-` 開頭的字串，經確認只有 18 個字元，出現在「請在 `.env.example` 加假值」的說明中，是示例假值，不是真金鑰。
+  - 修正後沒有再做第二輪獨立審查，由總管自行檢查 diff。
+
+**未決事項：**
+- **Chroma 1.5.9 尚未實測**（新增、查詢、依條件刪除）。不相容時的替代順序見 architecture.md 5.1。
+- **Jev 的請求與回應格式仍未實測**（準備階段的【人工】項目）。
+- **docker 實機驗證仍卡住**：`.env` 仍缺 `NOTIFICATION_DB_PASSWORD`（#33）。
+- **使用者要在 `.env` 與 `.env.example` 加入的變數**（後續任務需要）：
+  - `TICKET_SERVICE_CLIENT_SECRET`（必填）
+  - `DASHBOARD_DB_PASSWORD`（必填）
+  - `OPENAI_API_KEY`（選填）
+
+  既有環境另需手動新增 Keycloak client 與 `dashboard_db`，見 progress.md 的【人工】項目。
+- **m2 時程**：期限 12/10 23:59，含今天只剩 4 天。若時間不夠，dashboard 與 RAG (d) 可能延到 m3，屆時再決定。
+- **待實測的行為**：
+  - RAG (b) 時確認：Chroma 元件延後初始化的做法；`initialize-schema` 建立的 collection 是否為 cosine。
+  - AI 分類接入建單後的【人工】實測時確認：服務帳號 Token 的實際內容（`preferred_username`、`typ`、`realm_access`）。
+
+---
+
 ## 2026-12-04（五）討論記錄 #33
 
 **本次完成（/dispatch）：Jev (a) ticket-service 端**

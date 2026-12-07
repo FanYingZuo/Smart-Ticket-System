@@ -29,12 +29,16 @@
 ```
 mvn -q test
 ```
+JaCoCo 覆蓋率門檻設定後（`docs/progress.md`「Swagger UI 與 JaCoCo」完成後），改為執行 `mvn -q verify`，含測試與覆蓋率門檻。
+
 健康檢查（需先 `docker compose up -d`）：
 ```
 curl -f http://localhost:8081/actuator/health   # ticket-service
 curl -f http://localhost:8082/actuator/health   # kb-service
+curl -f http://localhost:8084/actuator/health   # ai-assist-service（進入 compose 後）
+curl -f http://localhost:8085/actuator/health   # dashboard-service（進入 compose 後）
 ```
-預期兩者皆回傳 `{"status":"UP"}`。
+預期已進入 compose 的服務皆回傳 `{"status":"UP"}`。
 
 ## 禁止事項
 - `git push`

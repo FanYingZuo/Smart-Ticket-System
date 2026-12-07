@@ -1,7 +1,7 @@
 # 架構決策文件 — 智慧 IT 服務工單系統
 
-> 狀態：v1 定稿（里程碑一：架構與骨架）
-> 最後更新：2026-12-04
+> 狀態：v1 定稿（里程碑一：架構與骨架）；2026-12-07 補齊里程碑二、三的實作規格：服務間驗證、AI 分類接入建單、RAG、儀表板、事件總表、品質與交付
+> 最後更新：2026-12-07
 > 定位：作為可交付的作品集專案，架構與邏輯需經得起別人檢視與提問
 
 ## 1. 系統情境
@@ -12,14 +12,34 @@
 
 | 服務 | 職責 | 資料邊界 |
 |---|---|---|
-| ticket-service | 工單生命週期、狀態機、SLA 計時、停表歷程、臨時停班登記 | 工單主表、狀態轉移歷程表、停表歷程表、臨時停班表 |
-| kb-service | 知識庫文章與向量索引 | KB 文章表、Chroma 向量庫 |
-| ai-assist-service | 工單自動分類（Structured Output）、RAG 解法建議、Function Calling、Jev 例外標記與工單打分、Jev 問答把關 | 無獨立資料表，呼叫 ticket-service / kb-service API；Jev 結果經 RabbitMQ 交由 ticket-service 寫入（見 5.2） |
-| dashboard-service | CQRS 查詢端：SLA 達成率、工程師負載 | 自己的讀取模型（由事件同步） |
-| notification-service | 異步通知 | 無獨立資料表（或通知歷程表） |
-| Keycloak（身分提供者） | 使用者登入、發放 Access Token、角色管理、第三方登入（GitHub、Google） | 使用者帳號與 realm 設定由 Keycloak 管理，不與業務服務共用資料表；儲存位置見第 7 節 |
+| ticket-service | 工單生命週期、狀態機、SLA 計時、停表歷程、臨時停班登記、規則式分派、工單查詢、7 天自動結案 | 工單主表、狀態轉移歷程表、停表歷程表、臨時停班表 |
+| kb-service | 知識庫文章、向量索引（文章與已結案工單）、知識庫搜尋 API | KB 文章表、Chroma 向量庫（已結案工單只存檢索用的副本，見 5.1） |
+| ai-assist-service | 工單自動分類（Structured Output，由建單流程呼叫）、RAG 問答、Function Calling、Jev 例外標記與工單打分、Jev 問答把關 | 無獨立資料表；呼叫 kb-service 搜尋 API 與 ticket-service 轉派 API；Jev 結果經 RabbitMQ 交由 ticket-service 寫入（見 5.2） |
+| dashboard-service | CQRS 查詢端：SLA 達成率、工程師負載 | 自己的讀取模型 `dashboard_db.ticket_sla_views`，由事件同步（見 8.4、9.5） |
+| notification-service | 異步通知 | 通知歷程表 `notification_db.notification_histories`（見 8.3） |
+| Keycloak（身分提供者） | 使用者登入、發放 Access Token、角色管理、第三方登入（GitHub、Google）、服務帳號（Client Credentials，見 4.1） | 使用者帳號與 realm 設定由 Keycloak 管理，不與業務服務共用資料表；儲存位置見第 7 節 |
 
 **拆分理由：** 每個服務對應一個獨立的業務能力與資料邊界，服務間不共用 schema、不直接讀對方資料庫。ai-assist-service 獨立於 ticket-service，因為外部 AI 呼叫（延遲、失敗、重試）是不同的關注點，不該耦合進工單的交易邏輯——工單的狀態轉移必須能在 AI 服務整個掛掉的情況下依然正常運作。
+
+### 2.1 服務、連接埠與資料庫帳號（2026-12-07 整理）
+
+| 服務 | 主機連接埠 | 資料庫 | 資料庫帳號 |
+|---|---|---|---|
+| ticket-service | 8081 | `ticket_db` | `app` |
+| kb-service | 8082 | `kb_db` | `app` |
+| notification-service | 8083 | `notification_db` | `notification` |
+| ai-assist-service | 8084 | 無 | — |
+| dashboard-service | 8085 | `dashboard_db` | `dashboard`（密碼 `DASHBOARD_DB_PASSWORD`） |
+| MySQL 8.0 | 3306 | 上列各庫與 `keycloak_db` | 各庫的帳號見本表 |
+| RabbitMQ | 5672（AMQP）、15672（管理介面） | — | `app` |
+| Chroma | 8000 | 向量庫（`chroma-data` Volume） | — |
+| Keycloak | 8080（只綁 127.0.0.1） | `keycloak_db` | `keycloak` |
+
+- 各業務服務在容器內都聽 8080，由 docker-compose 對應到上表的主機連接埠。各服務都提供不需 Token 的 `/actuator/health`，也作為 docker-compose 的 healthcheck。
+- 每個服務都有 multi-stage Dockerfile，並列在 docker-compose 中，`docker compose up` 一鍵啟動（第 10 節）。
+- 新的資料庫與專屬帳號在 `init-db/01-create-databases.sh` 建立。`mysql-data` Volume 已存在時腳本不會重跑，須依 README 手動執行一次。
+- ai-assist-service 本機直接執行時預設聽 8084（`AI_ASSIST_PORT`），容器內由 compose 設為 8080（9.4）。
+- 已知弱點：ticket-service 與 kb-service 共用 `app` 帳號，這個帳號對兩個資料庫都有權限（既有設計）。第 2 節「不直接讀對方資料庫」目前只靠程式遵守。列入架構文件 v2 的「已知弱點與改進方向」。
 
 ## 3. 核心業務規則
 
@@ -52,6 +72,18 @@
 
 **重開的 SLA：** 不重算。保留原 `resolution_due_at`，清空 `resolved_at` 與 `resolution_breached`，再次進入 Resolved 時重新判定；停在 Resolved 的時間照算在解決時限內。回應時限的欄位不受重開影響。因此上表 Resolved 的「達成與否定案」在重開前僅為暫時定案。
 
+**7 天自動結案（2026-12-07 定案）：**
+- **觸發**：ticket-service 內的排程，每 10 分鐘執行一次（`ticket.auto-close.interval`，可設定）。不新增 API。
+- **對象**：`status = RESOLVED`，且最近一次轉為 Resolved 的時間距今超過 168 小時（嚴格大於）。剛好 168 小時仍可重開（同重開期限），因此不關閉。
+- **執行**：
+  - 依 Resolved 時間由舊到新，逐張以獨立交易沿用狀態機的轉移流程執行 Resolved → Closed。
+  - `changed_by` 為 `SYSTEM`，`reason` 為「Resolved 超過 7 天自動結案」。
+  - 照常發布 `ticket.status.changed` 與 `ticket.closed`（9.6）。
+- **失敗與併發**：
+  - 單張失敗（含併發衝突）只記 ERROR 並繼續下一張，下次排程再試。
+  - 與使用者重開同時發生時，由樂觀鎖決定先後，不會兩者都成功。
+- **測試**：時間由 `Clock` 注入，不需真的等待 7 天。
+
 ### 3.3 SLA 計時規則
 
 - 兩個獨立計時器：回應時限（Open → Assigned）與解決時限（Open → Resolved），各自在建單時寫入 due time。
@@ -74,12 +106,12 @@
 
 工單建立後，不經人工指派，由系統自動完成分派：
 
-1. AI（Spring AI Structured Output）判斷工單的 `category`、`priority`、`suggestedTeam`。
+1. 建單時由 AI（Spring AI Structured Output）判斷工單的 `category`、`priority`、`suggestedTeam`。AI 失敗或逾時時，退回開單者填的 `priority` 與 `category`，建單不受影響（流程見 5.1「工單分類接入建單」）。
 2. 系統依下方規則式分派決定組別，並在組別內依工程師目前未結案工單數挑人指派。
 3. 建單交易提交後，Jev 非同步判斷例外情況（是否需要主管介入、是否疑似資安事件）並打分，結果只寫入標記與分數，不改變分派（見 5.2、5.3）。
 4. 轉派須留歷程，且不得重算 SLA。
 
-**Jev 不參與選組（2026-12-04 定案）：** 選組由 `suggestedTeam`／category 與規則式分派負責，Jev 不重新判斷「該分給哪組」，也不自動改派，避免與 Spring AI 的分類重工（見 6.3）。需要改組時由負責工程師或 `ADMIN` 轉派（4.1）。由 Jev 在白名單內建議改派列為日後可擴充項目，目前不做。
+**Jev 不參與選組（2026-12-04 定案）：** 選組由 category 與規則式分派負責（`suggestedTeam` 只供顯示，2026-12-07 釐清，見 8.1），Jev 不重新判斷「該分給哪組」，也不自動改派，避免與 Spring AI 的分類重工（見 6.3）。需要改組時由負責工程師或 `ADMIN` 轉派（4.1）。由 Jev 在白名單內建議改派列為日後可擴充項目，目前不做。
 
 **規則式分派細節（2026-12-02 定案；即目前的分派方式，不依賴 Jev）：**
 - **設定檔維護**：在 ticket-service 設定檔維護各組別的工程師名單（`engineer_id` 清單）、category → 組別的對應表，以及一個預設組別；修改後須重啟生效。不新增資料表，也不呼叫 Keycloak。
@@ -96,8 +128,10 @@
 
 | 模式 | 用在哪裡 | 為何選用 |
 |---|---|---|
-| CQRS 讀寫分離 | dashboard-service | SLA 統計查詢不應直接 join 工單表；寫入端（開單、轉派）與查詢端（統計）效能需求不同，查詢端可接受最終一致 |
-| RabbitMQ 異步 | notification-service、dashboard-service 的事件同步；ai-assist-service 的 Jev 判斷（建單事件與結果回傳，見 5.2） | 通知、統計更新與外部 AI 呼叫不應阻塞工單建立與狀態轉移的主交易 |
+| CQRS 讀寫分離 | dashboard-service（讀取模型見 8.4，事件見 9.6） | SLA 統計查詢不應直接 join 工單表；寫入端（開單、轉派）與查詢端（統計）效能需求不同，查詢端可接受最終一致 |
+| RabbitMQ 異步 | notification-service、dashboard-service 的事件同步；ai-assist-service 的 Jev 判斷（建單事件與結果回傳，見 5.2）；kb-service 收錄已結案工單（見 5.1）；總表見 9.6 | 通知、統計更新、索引與外部 AI 呼叫不應阻塞工單建立與狀態轉移的主交易 |
+| 交易提交後發布事件 | ticket-service 發布的所有事件 | 事件不可描述未提交的資料。發布失敗只記 ERROR、不回滾業務交易；代價是可能漏事件，各消費端的補正方式見 9.6 |
+| 服務間驗證：Client Credentials 與轉傳使用者 Token | ticket-service 呼叫 ai-assist-service 分類用 Client Credentials；ai-assist-service 呼叫 kb-service、ticket-service 時轉傳使用者 Token（見 4.1） | 系統發起的呼叫沒有使用者權限語意，用服務身分；代使用者執行的呼叫保留使用者身分，由資料擁有者判斷權限 |
 | 部署 | Docker Compose | multi-stage Dockerfile，`docker compose up` 一鍵啟動完整環境 |
 
 ## 4.1 身分驗證與授權（Keycloak）
@@ -107,6 +141,34 @@
 - **第三方登入**：經 Keycloak 的 Identity Provider 串接 GitHub 與 Google（兩者皆支援）。應用程式不直接實作第三方 OAuth 流程。
 - **角色與權限**：三個角色 `EMPLOYEE`、`ENGINEER`、`ADMIN`（兼主管），見下方「角色與權限對照」。
 - **服務間原則**：授權判斷以 Token 內的角色為準，業務服務不直接查詢 Keycloak 的資料庫。
+
+**服務帳號與服務間呼叫（2026-12-07 定案）：**
+- **原則**：系統發起、沒有使用者權限語意的呼叫，用 Client Credentials 取得服務身分的 Token。代使用者執行的呼叫，轉傳使用者的 access token，由資料擁有者依使用者判斷權限。RabbitMQ 訊息不帶 Token（5.2）。
+
+  | 呼叫 | 身分 | 理由 |
+  |---|---|---|
+  | ticket-service → ai-assist-service `POST /internal/triage` | Client Credentials（client `ticket-service`） | 分類是建單流程中的系統動作；端點不開放使用者直接呼叫，避免濫用模型額度 |
+  | ai-assist-service → kb-service `POST /api/kb/search` | 轉傳使用者 Token | kb-service 依使用者角色做 Metadata Filtering（5.1） |
+  | ai-assist-service → ticket-service `PUT /api/tickets/{id}/assign` | 轉傳使用者 Token（2026-12-03 已實作） | 轉派權限依使用者判斷（見下方對照表） |
+
+- **Keycloak 設定**：
+  - 新增 confidential client `ticket-service`，只啟用 service account（client credentials grant），不允許瀏覽器登入，也不允許以帳號密碼換 Token。
+  - secret 走環境變數 `TICKET_SERVICE_CLIENT_SECRET`，匯入 realm 時以佔位字串代入（做法同 GitHub secret），不得寫進檔案。
+  - 新增 realm 角色 `SERVICE`，只指派給服務帳號。`SERVICE` 不是業務角色，不計入「兩個以上業務角色」的檢查。
+  - 服務帳號的 Token 必須通過各服務現有的 JwtDecoder 檢查，內容須包含：
+    - `typ=Bearer`。
+    - `preferred_username`，值為 `service-account-ticket-service`。
+    - `realm_access.roles` 含 `SERVICE`。
+
+    因此該 client 的 default client scopes 須包含 `basic`、`profile`、`roles`。realm 檔不指定時沿用 realm 預設；若指定，就不可漏掉這三個。
+- **取得 Token**：
+  - ticket-service 以 `spring-boot-starter-oauth2-client` 取得並快取 Token，過期前自動更新。
+  - 取 Token 的請求須設逾時，連線與讀取各 3 秒（`ticket.triage.token-timeout`）。框架預設的 token client 沒有逾時，Keycloak 卡住時建單會一直等。
+  - Token 有快取，平常只多一次分類呼叫；最壞情況下，建單多等「取 Token 3 秒加分類 10 秒」。
+  - 容器內向 `http://keycloak:8080/realms/smart-ticket/protocol/openid-connect/token` 取得。Token 的 issuer 仍是 `KC_HOSTNAME`（`http://localhost:8080/realms/smart-ticket`），接收端照常驗證簽章、issuer 與有效期限。
+- **接收端**：`/internal/**` 只接受帶 `SERVICE` 角色的 Token。缺 Token 或 Token 無效回 401，角色不符回 403。
+- **已匯入 realm 的環境**：realm 只在不存在時匯入，新的 client、角色與服務帳號的角色指派不會自動套用，須依 README 在管理主控台手動新增。
+- **已知限制**：業務 API 沒有特別阻擋服務帳號的 Token。服務帳號沒有業務角色，依下方規則處理（例如查詢工單時視同 `EMPLOYEE`，但它沒有開過單，所以查不到任何工單）。client secret 只提供給 ticket-service，以及 Keycloak 匯入 realm 時使用。
 
 **角色指派：**
 - 每個帳號只給一個業務角色，權限不自動繼承。
@@ -127,6 +189,10 @@
 | KB 文章查詢 | 可 | 可 | 可 |
 | KB 文章新增、修改 | 不可 | 可 | 可 |
 | KB 文章刪除 | 不可 | 不可 | 可 |
+| 知識庫搜尋（`POST /api/kb/search`，5.1） | 只搜文章 | 文章與已結案工單 | 文章與已結案工單 |
+| 知識庫補索引（`POST /api/kb/reindex`） | 不可 | 不可 | 可 |
+| AI 問答（`POST /api/assistant/ask`） | 可（來源只有文章） | 可 | 可；另可帶 `useRag=false` 做對照 |
+| AI 對話式操作（`POST /api/assistant/chat`） | 可（轉派是否允許由 ticket-service 依本表判斷） | 可 | 可 |
 | 臨時停班登記、查詢、取消 | 不可 | 不可 | 可 |
 | 儀表板 | 不可 | 不可 | 可 |
 
@@ -134,7 +200,13 @@
 - 「負責工程師」指 `ENGINEER` 的 Token 內 `engineer_id` 等於工單的 `assignee_id`。`engineer_id` 是在 Keycloak 設定的使用者屬性，為不可重複的正整數；Token 缺少此值時不能做限負責工程師的轉移。
 - Open → Assigned 是系統動作，任何使用者角色都不能經 API 執行，自動分派完成前也一樣。
 - 7 天自動關閉由系統執行，不屬於任何使用者角色。
-- `/actuator/health` 不需要 Token。
+- `/actuator/health` 不需要 Token；Swagger UI 與 `/v3/api-docs` 也不需要（第 10 節）。
+- 沒有業務角色的 Token（2026-12-07 定案）：
+  - 查詢工單時視同 `EMPLOYEE`，只能查自己開的工單（開單人與角色無關）。
+  - 以下端點須帶一個業務角色，沒有時回 403：
+    - 知識庫的文章與搜尋。文章 API 2026-12-04 已如此實作。
+    - AI 問答（`/api/assistant/ask`）。
+    - AI 對話式操作（`/api/assistant/chat`）。2026-12-07 定案收緊：原實作沒有業務角色也不拒絕，服務帳號的 Token 也能呼叫。在「AI 分類接入建單與服務間驗證」任務一併修改。
 - 主管介入的對象是 `ADMIN`，可查看工單與轉派組別，不能做狀態轉移。主管介入與資安事件只做標記（2026-12-04 定案）：`ADMIN` 透過工單清單依標記篩選查看，不主動發通知；通知列為日後可擴充項目。
 
 **狀態轉移 API 的檢查順序：** 同一請求符合多種錯誤時，回應第一個不符合的項目（請求內容的 400 驗證在這之前）。
@@ -161,24 +233,75 @@
   | 層級 | 內容 | 保留天數 | 大小上限（預設，可設定） |
   |---|---|---|---|
   | 一般 | 所有 log | 30 天 | 每個服務 500 MB |
-  | 重要 | 所有 `ERROR`（含 500 與資料不一致）、401、403、Jev 降級事件（實作 Jev 時） | 180 天 | 每個服務 200 MB |
+  | 重要 | 所有 `ERROR`（含 500 與資料不一致）、401、403、Jev 降級事件（ai-assist-service 以 WARN 加重要標記寫入） | 180 天 | 每個服務 200 MB |
 
   - 重要紀錄兩個檔案都寫。超過一般層保留期限後只剩重要紀錄，因此每一筆須單獨看得懂（符合上述錯誤紀錄的內容）。
   - 兩個檔案分開限制大小，超過保留天數或大小上限即刪除最舊的紀錄；超出範圍的紀錄查不到。
   - 以 Spring Boot 內建的 Logback 實作，不新增服務或外部依賴。
-- **查詢方式**：提供一個可在 Windows PowerShell 執行的指令，輸入 request id，即搜尋兩個服務的一般與重要紀錄（含已輪替的舊檔），列出相關紀錄與完整堆疊，並在 README 說明。
+- **查詢方式**：提供一個可在 Windows PowerShell 執行的指令，輸入 request id，即搜尋各服務的一般與重要紀錄（含已輪替的舊檔；目前涵蓋 ticket、kb、notification，新服務上線時加入，見下方「範圍」），列出相關紀錄與完整堆疊，並在 README 說明。
 - **已知限制**：HTTP header 無法解析時（例如 header 過大），框架在產生 request id 前寫出的那行 log 沒有 id。
-- **範圍**：先做 ticket-service、kb-service。之後加入服務間呼叫或 RabbitMQ 訊息時，須傳遞同一個 request id。
+- **範圍**：
+  - 最先在 ticket-service、kb-service 實作；notification-service 已比照，request id 取自事件。
+  - ai-assist-service、dashboard-service 也有 HTTP API，同樣適用本節全部規則（2026-12-07 定案）：錯誤回應必有 log、分層保存、查詢腳本。log Volume 比照現有命名：`smart-ticket-ai-assist-logs`、`smart-ticket-dashboard-logs`，查詢腳本須納入。
+  - 服務間 HTTP 呼叫與 RabbitMQ 訊息都傳遞同一個 request id（`X-Request-Id` header）。
 - **敏感資料不進 log**：密碼、Access Token／JWT、`Authorization` header、API Key 不得寫入任何 log；需要記錄請求內容時，敏感欄位必須遮罩。錯誤紀錄不記請求內容、網址的查詢參數與 header；500 的例外訊息與堆疊也不得含敏感資料。
 
 ## 5. AI 整合設計
 
 ### 5.1 Spring AI
 
-- **Structured Output**：`TicketTriage` 物件（category、priority、suggestedTeam、estimatedHours），用 `BeanOutputConverter` + `@Description`。
+- **Structured Output**：`TicketTriage` 物件（category、priority、suggestedTeam、estimatedHours），用 `BeanOutputConverter` 轉換。欄位說明的註解見下方「模型與已實作的部分」：已改用 Jackson 註解。
 - **PromptTemplate**：工單描述轉換為分類 prompt。
 - **RAG**：相似歷史工單 + KB 文章混合檢索，回答附來源文章 ID，向量持久化於 Chroma。
 - **Function Calling**：對話式操作，例如「把 #1234 轉給網路組」→ 呼叫 `assignTicket`，需參數驗證與可呼叫範圍白名單。
+
+**模型與已實作的部分（2026-12-03 實作，2026-12-07 補記）：**
+- 模型供應商為 OpenAI，金鑰只走環境變數 `OPENAI_API_KEY`。chat 模型預設 `gpt-4o-mini`（可由 `OPENAI_CHAT_MODEL` 調整），temperature 0。
+- `TicketTriage` 的欄位說明改用 Jackson 的 `@JsonClassDescription`、`@JsonPropertyDescription`。原因：Spring 的 `@Description` 不能用在 record 欄位；Spring AI 產生 JSON Schema 時認得 Jackson 的註解，效果相同。
+- 分類結果的檢查：
+  - priority 須為 P1–P3。
+  - category、suggestedTeam 須在白名單內（`ai.triage.categories`、`ai.triage.teams`）。白名單須與 ticket-service 的 `ticket.assignment` 設定一致，目前靠人工同步。
+  - category 白名單新增 `OTHER`（2026-12-07 定案，在「AI 分類接入建單」任務實作）：
+    - 用途：AI 判斷不屬於任何專責組別時回 `OTHER`，避免被硬塞進 NETWORK 或 SOFTWARE。
+    - ticket-service 的 category 對應表不加 `OTHER`，依 3.4 使用預設組別 general，轉移歷程註明使用預設組別。
+    - 範例設定：`ai.triage.categories: [NETWORK, SOFTWARE, OTHER]`。
+  - estimatedHours 須大於 0，且不超過上限（預設 200）。
+  - 失敗類型為 `TIMEOUT`、`CALL_ERROR`、`PARSE_ERROR`、`INVALID_RESPONSE`，不丟例外。log 不含工單內容與模型原文。
+- Function Calling（`POST /api/assistant/chat`，body `message` 必填、≤2000）：
+  - 函式白名單只有 `assignTicket`。工單編號須出現在使用者訊息中，組別須在白名單內，每個請求最多呼叫一次。
+  - 以使用者的 Token 與同一個 request id 呼叫 ticket-service 轉派 API。回應為 `{reply, action}`，`action` 是實際嘗試的轉派結果。
+  - 模型失敗且未執行任何操作時回 503 `AI_UNAVAILABLE`。
+  - `action.code` 的值（成功時為 null）：
+    - `INVALID_ARGUMENT`：模型給的參數不合法（工單編號沒出現在訊息中、組別不在白名單等），未呼叫 ticket-service。
+    - 其他：ticket-service 回 4xx 且內容為 9.3 格式時，錯誤碼原樣轉傳。
+    - `TICKET_SERVICE_UNAVAILABLE`：其餘失敗，包括逾時、連不上、5xx、非 200 的成功狀態、無法解析的 4xx。表示結果不明。
+  - 對話不保留上下文。
+  - 權限：原實作只擋兩個以上業務角色。2026-12-07 定案改為須帶一個業務角色（4.1）。
+- 未設定 `OPENAI_API_KEY` 時，服務仍須能啟動（2026-12-07 定案，**尚未實作**）：
+  - 目前金鑰預設為空字串，Spring AI 啟動時的檢查會失敗；測試能跑是因為測試設定了假金鑰。
+  - 由「ai-assist-service 容器化與日誌」任務修正：設定檔的預設值改用非空的佔位字串，模型呼叫時才失敗，走上述錯誤處理（第 10 節）。
+
+**工單分類接入建單（2026-12-07 定案）：**
+1. ticket-service 驗證建單請求與權限（9.1）。
+2. 在建單交易之外呼叫 ai-assist-service `POST /internal/triage`，帶 Client Credentials 取得的 Token（4.1）與同一個 request id：
+   - body `{title, description}`，限制同建單欄位。
+   - 成功回 200 `{category, priority, suggestedTeam, estimatedHours}`；分類失敗回 503 `AI_UNAVAILABLE`。
+   - 逾時：ticket-service 的呼叫逾時為 10 秒（`ticket.triage.timeout`，可設定）。ai-assist-service 的模型逾時 `ai.triage.timeout` 改為 8 秒，必須小於呼叫端逾時。
+   - 位址：`ticket.triage.url`，環境變數 `AI_ASSIST_URL`，預設 `http://localhost:8084`；compose 內為 `http://ai-assist-service:8080`。
+   - 總開關：`ticket.triage.enabled`，預設 `true`；`false` 時不呼叫，直接走失敗時的處理但不記 WARN，供測試使用。
+3. 成功時，`category`、`priority`、`suggested_team` 採用 AI 結果，請求帶的 `category` 不採用。ticket-service 會再檢查一次：
+   - priority 不是 P1–P3：整筆視為分類失敗。
+   - suggestedTeam 不是已設定的組別：存 NULL。
+   - category 不在對應表（例如 `OTHER`）：依 3.4 使用預設組別。
+4. 失敗時，priority、category 用請求帶的值，`suggested_team` 為 NULL。失敗包括逾時、非 200 回應、取不到 Token、ai-assist-service 未啟動：
+   - 記一行 WARN，只記失敗類型，不記工單內容。
+   - 取不到 Token，或 ai-assist-service 回 401／403，屬於設定錯誤，改記 ERROR。
+   - 建單一律不因分類失敗而失敗。
+5. 開交易：存單、計算 SLA、規則式分派、提交。提交後發布 `ticket.created`（5.2）。
+
+- 不可在交易內呼叫外部服務：避免一次 AI 呼叫長時間占住資料庫連線與鎖（6.5）。
+- `estimatedHours` 只在 ai-assist-service 檢查範圍，不存檔（8.1 沒有這個欄位）。
+- 建單請求的欄位不變（9.1）。`priority` 仍為必填，作為 AI 失敗時的備援。
 
 **RAG 細節（2026-12-04 定案）：**
 - **分工**：kb-service 負責 embedding、寫入與檢索 Chroma，並提供搜尋 API；ai-assist-service 呼叫該 API 取得檢索結果後產生回答，不直接讀寫 Chroma。
@@ -189,6 +312,102 @@
 - **「找不到」的判定**：由 Jev 判斷檢索結果是否足以回答（見 5.4）；Jev 不可用時退回相關度門檻。
 - **實作順序**：先做 KB 文章（文章 CRUD API → 索引與檢索 API → 問答與來源引用），相似歷史工單另行實作。
 - **歷史工單的權限**：只有 `ENGINEER`、`ADMIN` 的回答可引用歷史工單。
+
+**RAG 索引與檢索（Chroma RAG (b)，kb-service，2026-12-07 定案）：**
+- **套件**：Spring AI 1.0.0 的 Chroma VectorStore（`spring-ai-starter-vector-store-chroma`，呼叫 Chroma v2 API），以及 OpenAI embedding。kb-service 只用 embedding，不使用 chat 模型。
+- **相容性**：
+  - 實作第一步，先對 Chroma 1.5.9 實測新增、查詢、依條件刪除。
+  - 不相容時依序改為：(1) 升級到 Spring AI 1.0.x 的最新修補版；(2) 以 Spring AI 的 `VectorStore` 介面自寫實作，直接呼叫 Chroma v2 REST API。
+  - 不更換 Chroma 版本，也不新增其他向量庫。實測結果記入 docs/log.md。
+- **Collection**：單一 collection `smart_ticket_kb`，距離為 cosine，score = 1 − cosine distance，越大越相關。Chroma 預設距離是 L2，必須確認建立時設為 cosine（6.5）。tenant、database 用設定檔中的固定值。
+- **向量與 metadata**：向量 id 為 `{sourceType}-{sourceId}-{chunkIndex}`（例：`ARTICLE-12-0`）。
+
+  | metadata | 說明 |
+  |---|---|
+  | `sourceType` | `ARTICLE` 或 `TICKET`（TICKET 見下方「相似歷史工單」） |
+  | `sourceId` | 文章 id 或工單 id（數值） |
+  | `title` | 文章或工單的標題 |
+  | `category` | 分類。沒有分類時省略此欄位，因為 Spring AI 的 Document metadata 不接受 null |
+  | `chunkIndex` | 段落序號，從 0 起算 |
+
+- **切段**：Spring AI `TokenTextSplitter`，每段預設 800 token（`kb.index.chunk-size` 可調）。每段前加一行「標題：…」再做 embedding。
+- **同步時機**：
+  - 文章新增、修改、刪除的資料庫交易提交後，在同一個請求內更新索引。
+  - 修改與刪除時，先刪除該文章的全部向量（條件為 `sourceType == 'ARTICLE'` 且 `sourceId` 相符）；修改再寫入新的段落。
+- **失敗處理**：
+  - embedding 或 Chroma 失敗時，文章 API 照常回成功，另記一筆 ERROR（文章 id、操作、失敗類型；不記內容），寫入重要層。以補索引修復。
+  - 刪除文章時若索引刪除失敗，殘留的向量在搜尋時濾掉（見下方）。
+- **補索引**：`POST /api/kb/reindex`（限 `ADMIN`）。
+  - 刪除全部 `ARTICLE` 向量，再依資料庫重建全部文章。
+  - 同步執行，回 200 `{indexedArticles, failedArticles}`。
+  - 同一時間只執行一個，第二個請求等前一個完成。
+  - `TICKET` 向量不受影響。
+- **啟動不依賴 Chroma**：
+  - docker-compose 中 kb-service 不 `depends_on` chroma。Chroma 不可用時，文章 API 與健康檢查照常運作。
+  - Spring AI 的 Chroma 向量庫元件預設在啟動時就連 Chroma，檢查 tenant、database、collection，連不上會讓 kb-service 啟動失敗。因此須延後到第一次使用時才連線與初始化：
+    - 初始化時 collection 不存在就自動建立（`initialize-schema` 為 true，cosine）。
+    - 初始化失敗時，依當下功能的失敗處理（索引記 ERROR、搜尋回 503），下次使用再試。
+  - 測試不連 Chroma（見下方「測試」）。
+- **啟動時補索引**：
+  - 向量庫中沒有任何 `ARTICLE` 向量時，自動補索引一次，在背景執行、不擋啟動。
+  - Chroma 尚未就緒時，每 10 秒重試一次，最多 5 分鐘；仍失敗就記 ERROR，之後由 `ADMIN` 以補索引修復。
+  - 已有向量就不重建；向量持久化於 `chroma-data` Volume。
+- **種子資料**：`data.sql` 改為 `articles` 表為空時才插入，避免刪除的種子文章在重啟後復活。種子文章由上述啟動補索引寫入向量庫。
+- **搜尋 API**：`POST /api/kb/search`
+  - 權限：須帶一個業務角色；多個業務角色或沒有業務角色回 403。
+  - body：`query`（必填，去頭尾空白後 1–1000 字）、`topK`（選填，預設 4，範圍 1–10）。
+  - Metadata Filtering 在 kb-service 依呼叫者 Token 的角色執行，請求不能指定：`EMPLOYEE` 只搜 `sourceType == 'ARTICLE'`；`ENGINEER`、`ADMIN` 搜文章與工單。
+  - 回應 200：`{results: [{sourceType, sourceId, title, content, score}]}`，依 score 由高到低。`content` 是命中的段落文字。kb-service 不套用相關度門檻，門檻由問答端決定。
+  - 命中的 `ARTICLE` 若資料庫已無該文章（索引刪除失敗留下的），回傳前濾掉並記 WARN（文章 id）。
+  - embedding 或 Chroma 不可用時回 503 `KB_SEARCH_UNAVAILABLE`。
+  - log 不記 query 與命中內容。
+- **設定**：
+  - `OPENAI_API_KEY`：未設定時 kb-service 照常啟動，索引與搜尋失敗並記錄。設定檔的預設值用非空的佔位字串（第 10 節）。
+  - Chroma 位址：`kb.chroma.url`，環境變數 `CHROMA_URL`，預設 `http://localhost:8000`；compose 內為 `http://chroma:8000`。
+- **測試**：EmbeddingModel 與 VectorStore 以假物件或本機假伺服器替代，不需要金鑰，也不需要真實 Chroma。可另加 `*IT`，無金鑰時跳過。
+
+**RAG 問答（Chroma RAG (c)，ai-assist-service，2026-12-07 定案）：**
+- `POST /api/assistant/ask`，body：
+  - `question`：必填，去頭尾空白後 1–1000 字。
+  - `useRag`：選填，預設 `true`。`false` 只限 `ADMIN`，其他角色帶 `false` 回 403。
+- 權限：須帶一個業務角色（4.1）。
+- 流程：
+  1. 以使用者的 Token 與同一個 request id 呼叫 kb-service `POST /api/kb/search`。`topK` 預設 4（`ai.rag.top-k`），逾時 5 秒。
+  2. 沒有任何結果時：`answered=false`、`judgedBy=NO_RESULTS`，不呼叫模型。
+  3. 判斷是否足以回答。Jev (c) 上線前用相關度門檻：`ai.rag.similarity-threshold`，預設 0.4。
+     - 保留 score ≥ 門檻的結果。
+     - 全部都不到門檻時：`answered=false`、`judgedBy=THRESHOLD`，不呼叫模型。
+     - Jev (c) 上線後改依 5.4。
+  4. 足以回答時，把保留的結果（編號、標題、內容）放進 prompt，逾時 20 秒。prompt 要求模型：
+     - 只根據提供的內容，用繁體中文回答。
+     - 內容不足時明說找不到。
+     - 不得自行編造來源。
+- 回應 200：`{answered, answer, sources: [{sourceType, sourceId, title, score}], judgedBy}`
+  - `sources` 一律取自交給模型的檢索結果：依 score 排序，同一來源只列一次。不採用模型輸出中的 id。
+  - `answered=false` 時，`answer` 為固定文字「知識庫中找不到相關內容，建議建立工單由工程師協助。」（設定檔可改），`sources` 為空陣列。
+  - `judgedBy` 的值：`JEV`、`THRESHOLD`、`NO_RESULTS`、`DISABLED`。
+- `useRag=false`（給 rag-eval 對照用）：不檢索，模型直接回答；`sources` 為空，`judgedBy=DISABLED`。
+- 錯誤：
+  - kb-service 逾時、連不上或回 5xx：503 `KB_SERVICE_UNAVAILABLE`。
+  - kb-service 回 401／403：以相同的狀態與錯誤碼回應。
+  - 模型失敗或逾時：503 `AI_UNAVAILABLE`。
+- log 不記問題、回答與檢索內容。
+- 測試：kb-service 與模型都用本機假伺服器替代。
+
+**相似歷史工單（Chroma RAG (d)，2026-12-07 定案）：**
+- **收錄範圍**：只收 `CLOSED` 的工單。結案後內容不再變，不需處理重開。
+- **來源**：
+  - ticket-service 在轉為 CLOSED 的交易提交後，發布 `ticket.closed`（9.6）。
+  - kb-service 以佇列 `kb.ticket-closed` 消費，寫入同一個 collection（`sourceType=TICKET`，`sourceId` 為工單 id）。
+  - 內容是標題、描述與解法摘要。解法摘要取該工單最後一次轉為 RESOLVED 時的轉移 `reason`，可為 null。
+- **冪等**：先刪除該工單的全部向量再寫入，重複收到事件結果相同。
+- **失敗處理**：比照既有消費端：重試 3 次後進死信，毒訊息直接進死信。embedding 或 Chroma 失敗屬於可重試的失敗。
+- **RabbitMQ 連線**：kb-service 比照 ticket-service，不 `depends_on` rabbitmq，在背景重新連線。
+- **權限**：Metadata Filtering 見上方搜尋 API。問答來源標示 `sourceType`，工單顯示為「工單 #id」。
+- **資料邊界**：kb-service 只保存檢索用的副本（向量與段落文字），不保存工單本身，也不讀 ticket_db。
+- **已知限制**：
+  - RAG (d) 上線前已結案的工單不會收錄，也不補收。
+  - 佇列由消費端宣告，kb-service 宣告佇列之前發布的 `ticket.closed` 會被丟棄。
 
 ### 5.2 Jev — 例外標記（2026-12-04 定案）
 
@@ -204,7 +423,7 @@
   3. ai-assist-service 將結果發成一則「Jev 判斷結果」訊息（routing key 為 `ticket.jev.result`）：工單 id、兩個標記、三個分數，判斷失敗的項目為 `null`。
   4. ticket-service 消費結果訊息，寫入 `tickets` 的標記與分數欄位（8.1）。
 - **寫入規則**：結果寫入只更新 Jev 欄位，不經狀態機、不寫轉移歷程、不遞增 `version`，避免與使用者的狀態轉移互相造成樂觀鎖衝突。找不到工單時丟棄訊息並記 `WARN`。重複收到同一張工單的結果時直接覆寫（結果相同，冪等）。
-- **服務間身分**：兩段都經 RabbitMQ，ai-assist-service 不需要呼叫 ticket-service 的 HTTP API，因此不需要服務帳號或新角色。訊息帶 `X-Request-Id` header，沿用建單請求的 request id（4.2）。
+- **服務間身分**：兩段都經 RabbitMQ，ai-assist-service 不需要呼叫 ticket-service 的 HTTP API，因此 Jev 不需要服務帳號或新角色。建單分類使用的服務帳號另見 4.1。訊息帶 `X-Request-Id` header，沿用建單請求的 request id（4.2）。
 - **訊息格式（2026-12-04 定案）**：JSON 欄位名稱使用 camelCase，與 9.1 的回應欄位一致。分數由 ai-assist-service 換算成 1.00～5.00 後才送出，無法換算者為 `null`。ticket-service 收到超出 1.00～5.00 的分數時，該項存 `NULL` 並記 `WARN`，其餘欄位照常寫入。
 - **事件 id 與欄位（2026-12-04 定案）**：兩種訊息比照狀態轉移事件，各帶自己的 `eventId`（UUID），同時設為 AMQP `messageId`；兩者以 `X-Request-Id` header 串接。
   - 「工單已建立」：`eventId`、`ticketId`、`title`、`description`、`priority`、`category`、`requestId`。
@@ -221,6 +440,25 @@
   - 訊息消費失敗（例如資料庫錯誤）：沿用現有的死信佇列策略。
   - 已知限制：「工單已建立」事件發布失敗時，該工單不會有標記與分數（清單排序排在最後），不另做補判斷。
 - **日誌**：事件與結果訊息含工單內容，log 只記工單 id、事件 id 與失敗類型，不記 title、description 與 Jev 回傳原文（4.2）。
+- **實作方式（Jev (b)，2026-12-07 定案）：**
+  - 實際格式尚未實測，Jev (b)(c) 先依下方的「Request 結構」「Response 結構」（概念）實作。組請求與解析回應集中在一個轉換類別，實測後只改該類別與本節。
+  - 設定：
+    - `JEV_API_KEY`：未設定時不呼叫 Jev，五項都送 `null`，並記降級事件（失敗類型 `NOT_CONFIGURED`）。
+    - `ai.jev.url`：預設 `https://api.typesafe.ai/v1/systemone`。
+    - `ai.jev.timeout`：Jev (b) 預設 10 秒。
+    - `ai.jev.threshold`：0.7。
+    - 模型名稱 `jev-latest`，寫在設定檔。
+  - 解析規則：
+    - `noul` 須為 0～1 的數值。
+    - `score` 須為 1～5 的數值，以 HALF_UP 換算為兩位小數後送出；ticket-service 以相同規則再檢查一次（docs/log.md #33）。
+    - 題目缺漏、型別不符、超出範圍：該項為 `null`，並記一筆降級事件（題目與失敗類型）。
+  - 降級事件：ai-assist-service 以 WARN 加重要標記寫入重要層（4.2）。內容只有工單 id、事件 id、題目與失敗類型。
+  - 消費：
+    - Jev 呼叫失敗不算訊息消費失敗，照樣送出含 `null` 的結果。
+    - 發布結果失敗時依重試策略重試；重試會再呼叫一次 Jev，成本可忽略。
+    - 結果訊息用新的 `eventId`（UUID，同時設為 messageId）；`X-Request-Id` 沿用「工單已建立」事件的 request id。
+    - ai-assist-service 比照 ticket-service，不 `depends_on` rabbitmq，在背景重新連線。
+  - 測試：Jev 以本機假伺服器替代，不需要金鑰。
 - **Request 結構（概念，實際格式待實測，見第 7 節）：**
   ```json
   {
@@ -276,8 +514,12 @@
 - **流程**：
   1. ai-assist-service 呼叫 kb-service 搜尋 API 取得檢索結果；沒有任何結果時直接回答找不到，不呼叫 Jev。
   2. 呼叫 Jev：`answerable` ≥ 0.7（與 5.2 共用門檻設定）才交給模型產生回答並附來源；< 0.7 回答找不到。
+     - Jev 判斷的對象就是全部 Top-K 檢索結果（2026-12-07 定案）。
+     - 判斷可以回答時，交給模型、列為來源的也是這同一組，不再套相關度門檻。
+     - 相關度門檻只在 Jev 失敗時使用（見下方「降級」）。
   3. 型別與範圍檢查同 6.3。
-- **降級**：Jev 逾時或失敗時，退回相關度門檻判斷（門檻值待定，見第 7 節），問答照常運作，並記一筆 Jev 降級事件。
+- **降級**：Jev 逾時或失敗時，退回相關度門檻判斷（預設 0.4，見 5.1「RAG 問答」），問答照常運作，並記一筆 Jev 降級事件。回應的 `judgedBy` 為 `THRESHOLD`；Jev 判斷成功時為 `JEV`。
+- **逾時與內容（2026-12-07 定案）**：Jev 呼叫逾時 5 秒（`ai.jev.ask-timeout`）。`state` 中每筆檢索結果的內容最多 500 字。格式同 5.2，先依概念格式實作。
 - **同步呼叫**：問答本身就是使用者等待回覆的請求，Jev 在請求內同步呼叫，須設明確逾時。
 - **外部傳送**：使用者問題與檢索到的文章內容會送到 TypeSafe AI。歷史工單（RAG (d)）納入檢索後，只有 `ENGINEER`、`ADMIN` 的問答會把歷史工單內容送給 Jev（與 5.1 權限一致）。
 
@@ -304,12 +546,36 @@
 - **Jev 回傳的值若不在原本定義的範圍裡（理論上不會發生，但程式仍要防禦）**：解析 response 時要做型別與範圍檢查（`noul` 須為 0～1、`score` 須在定義的刻度內、題目缺漏視為失敗），不能直接 cast 使用。
 - **Structured Output 與 Jev 的分工若沒有清楚切開，容易重工**：如果 Spring AI 已經判斷了 `suggestedTeam`，Jev 又重新判斷一次「該分給哪組」，邏輯上是重複的。已定案（2026-12-04）Jev 不參與選組，只做例外判斷與打分（見 3.4、5.2）。
 - **「未判斷」不等於「否」**：Jev 失敗時標記存 `NULL`。顯示與篩選時要區分 `NULL` 與 `false`，否則 Jev 掛掉期間所有工單看起來都「不需要主管介入」。
-- **AI 服務（Spring AI 或 Jev）逾時或掛掉時，工單建立流程不能被卡住**：分類與分派邏輯應該用非同步或加上明確的 timeout + fallback，不能讓 AI 呼叫成為整個開單流程的單點故障。
+- **AI 服務（Spring AI 或 Jev）逾時或掛掉時，工單建立流程不能被卡住**：分類與分派邏輯應該用非同步或加上明確的 timeout + fallback，不能讓 AI 呼叫成為整個開單流程的單點故障。已定案（2026-12-07）：
+  - 分類在交易外同步呼叫，逾時 10 秒，失敗時退回請求的值（5.1）。
+  - Jev 經 RabbitMQ 非同步執行（5.2）。
 
 ### 6.4 CQRS 與異步
 
-- **事件順序問題**：如果 dashboard-service 用訊息佇列同步資料，必須處理「訊息晚到」或「亂序到達」的情況，否則統計數字可能短暫不準。這點在 Demo 或面試時很適合主動提出來討論。
+- **事件順序問題**：如果 dashboard-service 用訊息佇列同步資料，必須處理「訊息晚到」或「亂序到達」的情況，否則統計數字可能短暫不準。這點在 Demo 或面試時很適合主動提出來討論。已定案（2026-12-07）：
+  - 事件帶工單快照（統計所需的欄位，不含 title、description）與版本號，dashboard 只接受比已存版本新的事件。
+  - 漏掉的事件由下一則事件的快照補正（8.4、9.6）。
 - **消費失敗的訊息要去哪裡**：沒有死信佇列（DLQ）或重試機制的話，失敗訊息會憑空消失，這是最常被抽問「資料不一致時會發生什麼」的地方。
+
+### 6.5 實作時容易漏掉的地方（2026-12-07 盤點）
+
+- **交易內不可呼叫外部服務**：AI 分類、embedding、Chroma 都在資料庫交易之外呼叫。索引在文章交易提交後才更新，避免外部呼叫占住連線與鎖，也避免交易回滾了、索引卻已寫入（5.1）。
+- **事件中的版本號必須是提交後的值**：交易內的 `@Version` 要到 flush 才遞增。在交易內直接讀版本組事件會拿到舊值，dashboard 的亂序判斷就會失準。同一張工單的事件版本嚴格遞增；Jev 寫入不遞增版本，也不發事件（9.6）。
+- **`tickets.created_at` 是 SLA 的計算基準**：由建單服務指定，和 due time 用同一個時間點。不改用 `@CreatedDate`，否則會被覆寫成另一個時間點。只有 `updated_at` 改由 JPA Auditing 維護（第 10 節）。
+- **種子資料不經過 API**：`data.sql` 插入的文章不會觸發索引，靠啟動時的補索引寫入向量庫（5.1）。
+- **Chroma 預設距離是 L2**：collection 必須以 cosine 建立，相關度門檻 0.4 才有意義。Spring AI 建立 collection 時會帶 `hnsw:space` 設定，實作時須確認實際值。
+- **不可見的欄位要「不出現」，不是回 null**：`EMPLOYEE` 的工單回應不出現 Jev 的五個欄位。對 `ENGINEER`、`ADMIN` 而言，Jev 欄位為 null 表示「未判斷」（6.3）。
+- **NULL 排序**：依分數排序時，不論升降冪，NULL 一律排最後。
+  - 測試用 H2，正式環境用 MySQL：H2 支援 `NULLS LAST`，MySQL 沒有這個語法。不能依賴 `NULLS LAST`，否則 H2 上通過的測試證明不了 MySQL 的行為。
+  - 改用可攜的寫法：先依「欄位是否為 NULL」排序（例如 `CASE WHEN 欄位 IS NULL THEN 1 ELSE 0 END`），再依欄位本身排序。這樣兩種資料庫產生的 SQL 相同，以 H2 測試證明即可（2026-12-07 定案）。
+- **新的 Keycloak client 與角色**：已匯入 realm 的環境不會自動套用，須依 README 手動新增（4.1）。
+- **新的資料庫與帳號**：`mysql-data` Volume 已存在時 init-db 不會重跑，`dashboard_db` 須依 README 手動建立（2.1）。
+- **新的環境變數**：
+  - `.env.example` 受權限設定限制，agent 無法讀取與修改。新增的變數由使用者手動加入假值，總管在回報中列出要加的行。
+  - docker-compose 對必填密碼使用 `:?`，任何一個缺值，整個 compose 都無法啟動。
+  - `OPENAI_API_KEY`、`JEV_API_KEY` 不是必填；缺值時服務照常啟動，AI 功能降級（第 10 節）。
+- **佇列由消費端宣告**：消費端上線前發布的事件會被 RabbitMQ 丟棄。`ticket.created` 在 Jev (b) 之前、`ticket.closed` 在 RAG (d) 之前都是如此（9.6）。
+- **消費端要忽略未知欄位**：事件新增欄位時（例如狀態轉移事件加上快照），既有消費者不能因此把訊息當成毒訊息（9.6）。
 
 ## 7. 待確認 / 待驗證事項
 
@@ -327,10 +593,15 @@
 - [ ] Jev 打分的準確率，以及 `Score` 題型的實際請求與回應格式，需實測確認（見 5.3）
 - [x] 規則式分派時組別內沒有工程師的補分派：已定案（2026-12-02）於 ticket-service 啟動時掃描 OPEN 工單補分派（見 3.4）
 - [x] 5.2 與 6.3 對 Jev 是否重新選組的描述不一致：已定案（2026-12-04）Jev 不參與選組，只做例外標記（主管介入、資安事件）、打分與問答把關，門檻 0.7，經 RabbitMQ 非同步觸發與寫回（見 3.4、5.2、5.4、6.3）
-- [ ] Jev `noul` 題型的實際請求與回應格式、請求逾時秒數，需實測確認（見 5.2）；與 `Score` 題型同時測試
-- [ ] RAG 索引與檢索：搜尋 API 的路徑與格式、補索引的觸發方式與權限、刪除文章時索引刪除失敗的處理，實作索引前須定案；Chroma 1.5.9 與 Spring AI 的相容性須驗證
-- [ ] RAG 問答：請求與回應格式、Jev 不可用時退回的相關度門檻值（見 5.4），實作問答前須定案
-- [ ] 相似歷史工單檢索：哪些狀態的工單納入、何時與用什麼方式進向量庫，實作前須定案
+- [ ] Jev `noul` 題型的實際請求與回應格式、請求逾時秒數，需實測確認（見 5.2）；與 `Score` 題型同時測試。實測前先依概念格式實作（2026-12-07 定案，見 5.2「實作方式」）
+- [ ] Chroma 1.5.9 與 Spring AI 1.0.0 的相容性：2026-12-07 已檢查 jar，確認 Spring AI 1.0.0 的 Chroma 客戶端使用 v2 API。新增、查詢、依條件刪除仍須在 RAG (b) 的第一步實測；不相容時的替代順序見 5.1
+- [x] RAG 索引與檢索：已定案（2026-12-07）。搜尋 API 為 `POST /api/kb/search`，補索引為 `POST /api/kb/reindex`（限 ADMIN）加上啟動時補索引；刪除文章時索引刪除失敗，殘留向量於搜尋時濾掉（見 5.1）
+- [x] RAG 問答：已定案（2026-12-07）請求與回應格式，相關度門檻 0.4、Top-K 4，rag-eval 時依實測調整（見 5.1）
+- [x] 相似歷史工單檢索：已定案（2026-12-07）只收 CLOSED 工單，經 `ticket.closed` 事件送內容；EMPLOYEE 只搜文章（見 5.1、9.6）
+- [x] 服務間驗證：已定案（2026-12-07）系統發起的呼叫用 Client Credentials，代使用者的呼叫轉傳 Token（見 4.1）
+- [x] AI 分類接入建單：已定案（2026-12-07）在交易外同步呼叫，失敗或逾時退回請求的值（見 5.1）
+- [x] dashboard-service 的讀取模型、事件與指標：已定案（2026-12-07）（見 8.4、9.5、9.6）
+- [ ] OpenAI 真實呼叫（分類、embedding、問答）的實測，需 `OPENAI_API_KEY`（【人工】；自動化測試一律用假伺服器）
 
 ## 8. ER 關聯圖
 
@@ -360,8 +631,8 @@ tickets
 ├── paused_minutes  BIGINT NOT NULL DEFAULT 0 -- 累計停表分鐘數（來源見「SLA 欄位說明」）
 ├── response_breached  BOOLEAN            -- 回應是否逾期
 ├── resolution_breached BOOLEAN           -- 解決是否逾期
-├── created_at      DATETIME NOT NULL
-├── updated_at      DATETIME
+├── created_at      DATETIME NOT NULL     -- 建單時間，SLA 計算基準，由建單服務指定（不用 @CreatedDate，見 6.5）
+├── updated_at      DATETIME              -- JPA Auditing（@LastModifiedDate，Asia/Taipei），見第 10 節
 └── version         BIGINT                -- @Version 樂觀鎖
 
 status_transitions                        -- 狀態轉移歷程
@@ -406,7 +677,9 @@ work_closures                             -- 臨時停班（颱風假等），�
   - `resolution_breached`：進入 Resolved 寫入 `resolved_at` 時判定，為 `created_at` 到 `resolved_at` 的工作時間分鐘，扣除 `paused_minutes` 後超過解決時限（P1 240、P2 540、P3 2700）。
 - `response_due_at`、`resolution_due_at`：建單時依當時的日曆計算的預估到期時間，供顯示與查詢，不作為逾期判定依據；日曆變更後不回頭更新。
 
-**Jev 欄位說明：** `difficulty_score`、`urgency_score`、`impact_score`、`needs_escalation`、`security_incident` 只由 Jev 判斷結果訊息寫入（見 5.2 寫入規則），不經 API 由使用者修改，建單時一律為 `NULL`；寫入不遞增 `version`。
+**Jev 欄位說明：** `difficulty_score`、`urgency_score`、`impact_score`、`needs_escalation`、`security_incident` 只由 Jev 判斷結果訊息寫入（見 5.2 寫入規則），不經 API 由使用者修改，建單時一律為 `NULL`。寫入以單一 UPDATE 執行，不遞增 `version`，也不更新 `updated_at`（2026-12-04 已實作）。
+
+**分類欄位說明（2026-12-07 補記）：** `category`、`priority`、`suggested_team` 在 AI 分類成功時取自 AI 結果，失敗時取自建單請求，此時 `suggested_team` 為 NULL（5.1）。`suggested_team` 只供顯示；實際組別依 3.4 由 `category` 決定，寫在 `assigned_team`。
 
 ### 8.2 kb-service（kb_db）
 
@@ -416,9 +689,60 @@ articles
 ├── title           VARCHAR(255) NOT NULL
 ├── content         TEXT NOT NULL
 ├── category        VARCHAR(255)
-├── created_at      DATETIME NOT NULL
-└── updated_at      DATETIME
+├── created_at      DATETIME NOT NULL     -- JPA Auditing（@CreatedDate，Asia/Taipei），見第 10 節
+└── updated_at      DATETIME              -- JPA Auditing（@LastModifiedDate，Asia/Taipei）
 ```
+
+- 文章的向量索引不在資料庫，存在 Chroma（8.5）。
+
+### 8.3 notification-service（notification_db，2026-12-02 實作，2026-12-07 補記）
+
+```
+notification_histories                    -- 每則狀態轉移事件一筆通知紀錄
+├── id              BIGINT PK AUTO_INCREMENT
+├── event_id        VARCHAR(36) NOT NULL UNIQUE -- 事件 id，冪等用：重複收到同一事件不重複通知
+├── ticket_id       BIGINT NOT NULL       -- 只存 id，不對 ticket_db 建外鍵
+├── from_status     VARCHAR(20) NOT NULL
+├── to_status       VARCHAR(20) NOT NULL
+├── changed_by      VARCHAR(255) NOT NULL
+├── changed_at      DATETIME NOT NULL
+├── request_id      VARCHAR(64)
+├── content         VARCHAR(500) NOT NULL -- 通知文字
+└── created_at      DATETIME NOT NULL
+```
+
+### 8.4 dashboard-service（dashboard_db，2026-12-07 定案）
+
+```
+ticket_sla_views                          -- CQRS 讀取模型，每張工單一筆，由事件快照覆寫
+├── ticket_id       BIGINT PK             -- 工單 id，不對 ticket_db 建外鍵
+├── priority        VARCHAR(2) NOT NULL   -- P1～P3
+├── status          VARCHAR(20) NOT NULL
+├── assigned_team   VARCHAR(255) NULL
+├── assignee_id     BIGINT NULL
+├── created_at      DATETIME NOT NULL     -- 工單建立時間（Asia/Taipei），統計期間依此篩選
+├── responded_at    DATETIME NULL
+├── resolved_at     DATETIME NULL         -- 重開時隨快照清空
+├── response_breached   BOOLEAN NULL
+├── resolution_breached BOOLEAN NULL
+├── ticket_version  BIGINT NOT NULL       -- 快照時的工單版本，用來丟棄舊事件
+└── synced_at       DATETIME NOT NULL     -- 最後一次以事件更新這一筆的時間
+```
+
+- **寫入規則**：
+  - 收到事件時，`ticket.version` 小於或等於已存的 `ticket_version` 就丟棄並記 INFO；比較新的版本，或還沒有這張工單，就以快照覆寫整筆。重複事件因版本相同而被丟棄，因此是冪等的。
+  - 漏掉的事件由同一張工單的下一則事件補正。
+- **索引**：`created_at`、`assignee_id`。
+- **資料庫帳號**：`dashboard` 只授權 `dashboard_db`，密碼走環境變數 `DASHBOARD_DB_PASSWORD`（2.1）。
+- **已知限制**：
+  - dashboard-service 上線前已存在、之後不再變動的工單不會出現在讀取模型。
+  - 事件發布失敗且之後沒有新事件的工單，會停在舊狀態。
+  - 統計為最終一致。
+
+### 8.5 Chroma（向量庫，2026-12-07 定案）
+
+- 單一 collection `smart_ticket_kb`（cosine），存放文章與已結案工單的段落與向量。id 規則、metadata 與同步方式見 5.1。
+- 持久化於 `chroma-data` Volume。可由 `POST /api/kb/reindex` 依 kb_db 重建文章部分。工單部分只能由事件重建，沒有補收機制。
 
 ## 9. API 端點草案
 
@@ -431,6 +755,7 @@ articles
 | GET | `/api/tickets` | 查詢工單清單（分頁、排序、篩選） |
 | GET | `/api/tickets/{id}` | 查詢單一工單詳情 |
 | PUT | `/api/tickets/{id}/transition` | 狀態轉移（body 帶 toStatus、reason） |
+| PUT | `/api/tickets/{id}/assign` | 轉派到另一組（body 帶 team、reason；2026-12-03 實作） |
 | GET | `/api/tickets/{id}/transitions` | 查詢該工單的狀態轉移歷程 |
 | GET | `/api/tickets/{id}/pauses` | 查詢該工單的停表歷程 |
 | POST | `/api/work-closures` | 登記臨時停班（body 帶 startsAt、endsAt、reason） |
@@ -443,6 +768,60 @@ articles
 
 **臨時停班 API 的權限：** 只限管理者角色（`ADMIN`）。`created_by`、`cancelled_by` 依 9.3 的操作者規則記錄；排在 Keycloak 整合與角色權限之後實作。
 
+**已實作端點的細節（2026-12-07 補記）：**
+- 建單 body：
+  - `title`：必填，≤255。
+  - `description`：選填，≤5000。
+  - `priority`：必填，`P1`～`P3`；AI 分類失敗時採用（5.1）。
+  - `category`：選填，≤255；AI 分類失敗時採用。
+  - 成功回 201。
+- 建單、狀態轉移、轉派的回應維持現有欄位：`id`、`title`、`description`、`category`、`priority`、`status`、`assignedTeam`、`assigneeId`、`createdAt`、`updatedAt`。完整欄位用下方的查詢 API 取得。
+- 轉派（`PUT /{id}/assign`）：
+  - body：`team` 必填（≤255，須為已設定的組別，否則回 400 `VALIDATION_FAILED`）、`reason` 選填（≤255）。
+  - 只限 Assigned、Pending，且須轉到不同的組別，否則回 409 `REASSIGNMENT_NOT_ALLOWED`。目標組別沒有工程師時回 409 `NO_ASSIGNEE_AVAILABLE`。
+  - 寫一筆 from 與 to 相同的狀態轉移歷程，記錄轉派原因。
+  - 提交後發布 `ticket.reassigned`（9.6）。2026-12-07 定案；原本不發布事件，由 dashboard-service 任務補上。
+
+**工單查詢 API（2026-12-07 定案）：**
+- **權限**：依 4.1。
+  - `EMPLOYEE` 與沒有業務角色的 Token 只能查自己開的工單：清單只回自己的；查別人的詳情或歷程回 403 `FORBIDDEN`，訊息不透露工單狀態、開單人或負責人（同 4.1）。
+  - 已知限制：工單不存在回 404、別人的工單回 403，因此可分辨工單是否存在，與狀態轉移 API 相同。
+  - Token 帶兩個以上業務角色時回 403，此檢查在查詢資料之前。
+- **回應欄位**（清單項目與詳情相同）：
+  - 所有角色：`id`、`title`、`description`、`category`、`priority`、`status`、`suggestedTeam`、`assignedTeam`、`assigneeId`、`requesterId`、`createdAt`、`updatedAt`。
+  - SLA 欄位（所有角色）：`responseDueAt`、`resolutionDueAt`、`respondedAt`、`resolvedAt`、`pausedMinutes`、`responseBreached`、`resolutionBreached`。
+  - 只對 `ENGINEER`、`ADMIN`：`needsEscalation`、`securityIncident`、`difficultyScore`、`urgencyScore`、`impactScore`。`EMPLOYEE` 的回應不出現這五個欄位，不是回 null（6.5）。
+  - 不提供 `version`。時間欄位格式同現有回應（Asia/Taipei 當地時間）。
+- **`GET /api/tickets`**：
+  - 分頁：同文章清單（9.2）。`page` 從 0 起算，`size` 預設 20、最多 100，回應為 `{content, page, size, totalElements, totalPages}`。同一參數出現多次或值不合法時回 400 `VALIDATION_FAILED`。
+  - 篩選，所有角色可用：`status`、`priority`、`assignedTeam`、`assigneeId`。
+  - 篩選，限 `ENGINEER`、`ADMIN`：`needsEscalation`、`securityIncident`（`true` 或 `false`；`false` 不含 NULL）。
+  - 排序 `sort=欄位[,asc|desc]`：
+    - 所有角色可用：`createdAt`、`updatedAt`、`priority`。
+    - 限 `ENGINEER`、`ADMIN`：`difficultyScore`、`urgencyScore`、`impactScore`。不論升降冪，NULL 一律排最後（6.5）。
+    - 方向：未帶 `sort` 時為 `createdAt,desc`；只寫欄位、不寫方向時為 asc（同臨時停班清單）。
+    - 一律再以 `id` desc 作為第二排序。
+  - `EMPLOYEE` 使用限定的篩選或排序時回 403 `FORBIDDEN`。
+  - 清單的檢查順序：
+    1. 多個業務角色：403。
+    2. `EMPLOYEE` 帶了限定的參數：403。只看參數名稱；排序看 `sort` 的欄位名稱。
+    3. 參數值不合法：400 `VALIDATION_FAILED`。
+
+    權限檢查先於解析請求內容，同現有慣例。
+- **`GET /api/tickets/{id}`**：回應單一工單（欄位如上）；找不到回 404 `TICKET_NOT_FOUND`。
+- **`GET /api/tickets/{id}/transitions`**：
+  - 回應陣列，依 `changedAt` 由舊到新，同時間再依 `id`。
+  - 欄位：`id`、`fromStatus`、`toStatus`、`changedBy`、`changedAt`、`reason`。不分頁。
+- **`GET /api/tickets/{id}/pauses`**：
+  - 回應陣列，依 `enteredAt` 由舊到新。
+  - 欄位：`id`、`enteredAt`、`exitedAt`（仍在 Pending 時為 null）、`reason`。不分頁。
+- **檢查順序**：
+  1. 多個業務角色：403。
+  2. 找不到工單：404。
+  3. 不是自己的工單：403。
+
+  與狀態轉移 API 相同（4.1）。
+
 ### 9.2 kb-service（port 8082）
 
 | Method | Path | 說明 |
@@ -453,6 +832,8 @@ articles
 | GET | `/api/articles/{id}` | 查詢單一文章 |
 | PUT | `/api/articles/{id}` | 更新文章 |
 | DELETE | `/api/articles/{id}` | 刪除文章 |
+| POST | `/api/kb/search` | 知識庫搜尋（向量檢索，依角色做 Metadata Filtering；見 5.1） |
+| POST | `/api/kb/reindex` | 重建全部文章的向量索引（限 `ADMIN`；見 5.1） |
 
 **權限：** 依 4.1「角色與權限對照」。
 
@@ -474,13 +855,186 @@ articles
 | 找不到臨時停班紀錄 | 404 | `WORK_CLOSURE_NOT_FOUND` |
 | 找不到知識庫文章 | 404 | `ARTICLE_NOT_FOUND` |
 | 臨時停班已取消，不可再取消 | 409 | `WORK_CLOSURE_ALREADY_CANCELLED` |
+| 轉派不允許（狀態不是 Assigned、Pending，或目標與目前組別相同）（2026-12-03 實作） | 409 | `REASSIGNMENT_NOT_ALLOWED` |
+| 轉派的目標組別沒有工程師（2026-12-03 實作） | 409 | `NO_ASSIGNEE_AVAILABLE` |
+| 模型呼叫失敗或逾時，且未執行任何操作（ai-assist-service；2026-12-03 實作） | 503 | `AI_UNAVAILABLE` |
+| 呼叫 ticket-service 結果不明，例如逾時、連不上、5xx（ai-assist-service chat 回應的 `action.code`，不是 HTTP 錯誤；2026-12-03 實作） | — | `TICKET_SERVICE_UNAVAILABLE` |
+| 模型給的轉派參數不合法，未呼叫 ticket-service（ai-assist-service chat 回應的 `action.code`，不是 HTTP 錯誤；2026-12-03 實作） | — | `INVALID_ARGUMENT` |
+| 呼叫 kb-service 搜尋逾時、連不上或回 5xx（ai-assist-service 問答） | 503 | `KB_SERVICE_UNAVAILABLE` |
+| embedding 或 Chroma 不可用（kb-service 搜尋） | 503 | `KB_SEARCH_UNAVAILABLE` |
 | 請求內容不合法 | 400 | `VALIDATION_FAILED` |
 | 未帶 Token 或 Token 無效 | 401 | `UNAUTHORIZED` |
-| 權限不足（含存取他人的工單、經 API 執行 Open → Assigned） | 403 | `FORBIDDEN` |
+| 權限不足（含存取他人的工單、經 API 執行 Open → Assigned、`EMPLOYEE` 使用限定的查詢參數、非 `SERVICE` 呼叫 `/internal/**`） | 403 | `FORBIDDEN` |
+
+- 各服務只定義自己會回的錯誤碼，名稱與意義依本表，不另取別名（2026-12-07 定案）。
 
 **操作者：** request body 不提供操作者欄位。Keycloak 整合後，經 API 的操作記錄 Token 的 `preferred_username`；系統動作記 `SYSTEM`。整合前的過渡作法為固定寫 `UNAUTHENTICATED`。3.2「誰能轉出」的權限檢查在 Keycloak 整合與角色權限時實作。
 
-## 10. 修訂紀錄
+### 9.4 ai-assist-service（port 8084，2026-12-07 整理）
+
+| Method | Path | 說明 | 權限 |
+|---|---|---|---|
+| GET | `/actuator/health` | 健康檢查 | 不需 Token |
+| POST | `/api/assistant/chat` | 對話式操作（Function Calling，只有 `assignTicket`；2026-12-03 實作，見 5.1） | 一個業務角色（2026-12-07 定案收緊，見 4.1） |
+| POST | `/api/assistant/ask` | RAG 問答（見 5.1「RAG 問答」、5.4） | 一個業務角色；`useRag=false` 限 `ADMIN` |
+| POST | `/internal/triage` | 工單分類，供 ticket-service 建單時呼叫（見 5.1「工單分類接入建單」） | 只限 `SERVICE`（4.1） |
+
+- 錯誤格式同 9.3，錯誤日誌同 4.2。
+- 呼叫其他服務的位址：
+  - ticket-service：`ai.assistant.ticket-service-url`，環境變數 `TICKET_SERVICE_URL`，compose 內為 `http://ticket-service:8080`。
+  - kb-service：`ai.rag.kb-service-url`，環境變數 `KB_SERVICE_URL`，預設 `http://localhost:8082`，compose 內為 `http://kb-service:8080`。
+- 連接埠：本機直接執行時預設 8084（`AI_ASSIST_PORT`）。容器內比照其他服務，由 compose 設為 8080，再對應到主機 8084（2.1）。
+
+### 9.5 dashboard-service（port 8085，2026-12-07 定案）
+
+| Method | Path | 說明 |
+|---|---|---|
+| GET | `/actuator/health` | 健康檢查（不需 Token） |
+| GET | `/api/dashboard/sla` | SLA 達成率 |
+| GET | `/api/dashboard/engineer-load` | 工程師負載 |
+
+- **權限**：只限 `ADMIN`。多個業務角色或非 `ADMIN` 回 403。
+- **`GET /api/dashboard/sla?from=&to=`**：
+  - 參數：
+    - 依工單 `created_at` 篩選，`from` 含、`to` 不含；兩者皆選填，未帶表示不限。
+    - 格式同臨時停班查詢的時間參數。`from` 不早於 `to` 時回 400 `VALIDATION_FAILED`。
+  - 回應：`{from, to, priorities: [...], overall: {...}}`
+    - `priorities` 依 P1、P2、P3 排列，每項為 `{priority, responseTotal, responseMet, responseRate, resolutionTotal, resolutionMet, resolutionRate}`。
+    - `overall` 欄位相同，但不含 `priority`。
+  - 計算：
+    - 回應：分母為 `responded_at` 不為 NULL 的工單，分子為其中 `response_breached = false` 的工單。
+    - 解決：分母為 `resolved_at` 不為 NULL 的工單，分子為其中 `resolution_breached = false` 的工單。
+    - 重開的工單 `resolved_at` 會清空，所以不計入解決，等再次 Resolved 後重新計入（6.1）。
+    - 比率為 0～1，四捨五入到小數 4 位；分母為 0 時為 `null`。
+- **`GET /api/dashboard/engineer-load`**：
+  - 回應：`{engineers: [{assigneeId, assignedCount, pendingCount, total}]}`
+  - 只算 `status` 為 `ASSIGNED`、`PENDING` 的工單。
+  - 依 `total` 由多到少排序，同數量時依 `assigneeId` 由小到大。
+  - 沒有未結案工單的工程師不列出：dashboard-service 不讀 ticket-service 的工程師名單。
+- **資料來源**：只讀 `dashboard_db`，不呼叫 ticket-service，也不讀 ticket_db（CQRS，見 4、8.4）。
+
+### 9.6 RabbitMQ 事件與佇列總表（2026-12-07 整理）
+
+- **共通規則**：
+  - **拓撲**：exchange `ticket.events`（topic），死信 exchange `ticket.events.dlx`（direct）。發布端只宣告 exchange；各消費端宣告自己的佇列、綁定與死信佇列。
+  - **命名**：佇列命名為 `<消費服務>.<事件>`；死信 routing key 為 `<佇列>.dead`，死信佇列為 `<佇列>.dlq`。
+  - **訊息**：
+    - JSON（camelCase），每則帶 `eventId`（UUID，同時設為 AMQP `messageId`）。
+    - 有 request id 時帶 `X-Request-Id` header（4.2）。
+    - 不在任何請求內執行的系統動作（例如 7 天自動結案、啟動補分派）沒有 request id：不帶此 header，事件中的 `requestId` 為 null。
+    - 建單時的自動分派在建單請求內執行，有 request id。
+    - 時間為 Asia/Taipei 當地時間。
+    - 訊息不帶 Token 與密碼。
+  - **發布**：ticket-service 的事件一律在交易提交後發布，發布失敗只記 ERROR，不影響業務交易（第 4 節）。
+  - **消費**：
+    - 失敗時重試 3 次（1s、2s、4s）後進死信佇列；毒訊息（無法解析、型別不符）直接進死信佇列（第 7 節）。
+    - 消費端須忽略未知欄位：notification-service 的事件類別已設定忽略未知欄位。
+  - **log**：只記事件 id、工單 id 與失敗類型，不記工單內容（4.2）。
+
+| routing key | 發布端 | 觸發時機 | 消費端 → 佇列 |
+|---|---|---|---|
+| `ticket.status.changed` | ticket-service | 每次狀態轉移提交後，含系統動作（自動分派、啟動補分派、7 天自動結案） | notification-service → `notification.ticket-status-changed`；dashboard-service → `dashboard.ticket-events` |
+| `ticket.reassigned` | ticket-service | 轉派提交後 | dashboard-service → `dashboard.ticket-events` |
+| `ticket.created` | ticket-service | 建單提交後（5.2） | ai-assist-service → `ai-assist.ticket-created` |
+| `ticket.jev.result` | ai-assist-service | Jev 判斷完成（5.2） | ticket-service → `ticket.jev-result` |
+| `ticket.closed` | ticket-service | 轉為 CLOSED 提交後，含 7 天自動結案 | kb-service → `kb.ticket-closed` |
+
+- **`ticket.status.changed`**：
+  - 既有欄位：`eventId`、`ticketId`、`fromStatus`、`toStatus`、`changedBy`、`changedAt`、`requestId`。
+  - 2026-12-07 新增 `ticket`：提交後的工單快照，欄位為 `priority`、`status`、`assignedTeam`、`assigneeId`、`createdAt`、`respondedAt`、`resolvedAt`、`responseBreached`、`resolutionBreached`、`version`。
+  - `version` 必須是提交後的值（6.5）。快照不含 title、description。
+- **`ticket.reassigned`**（2026-12-07 新增）：`eventId`、`ticketId`、`fromTeam`、`toTeam`、`changedBy`、`changedAt`、`requestId`，以及與上列相同的 `ticket` 快照。
+- **`ticket.created`、`ticket.jev.result`**：欄位見 5.2。
+- **`ticket.closed`**（2026-12-07 新增）：
+  - 欄位：`eventId`、`ticketId`、`title`、`description`、`category`、`priority`、`resolution`、`closedAt`、`requestId`。
+  - `resolution` 為最後一次轉為 RESOLVED 的轉移 `reason`，可為 null。
+  - 7 天自動結案時 `requestId` 為 null。
+- **dashboard-service 的佇列**：`dashboard.ticket-events` 同時綁定 `ticket.status.changed` 與 `ticket.reassigned`，寫入規則見 8.4。
+  - 不消費 `ticket.created`：停在 Open 的工單不影響兩項指標，等指派後的狀態轉移事件才寫入。
+- **漏事件的影響**：
+
+  | 事件 | 漏掉時的影響 |
+  |---|---|
+  | `ticket.status.changed` | 漏通知（notification）；dashboard 由下一則事件補正 |
+  | `ticket.created` | 該工單沒有 Jev 標記與分數 |
+  | `ticket.closed` | 該工單不會進入相似工單檢索 |
+
+  以上都不另做補送，列為已知限制。
+
+## 10. 品質、文件與部署（2026-12-07 定案）
+
+**允許新增的依賴：** 本文件未列出的依賴仍不得新增（CLAUDE.md）。版本由 Spring Boot 3.3.5 與 Spring AI 1.0.0 的 BOM 管理，另有註明者除外。
+
+| 模組 | 依賴 | 用途 |
+|---|---|---|
+| ticket-service | `spring-boot-starter-oauth2-client` | 以 Client Credentials 取得 Token（4.1） |
+| kb-service | `spring-ai-starter-vector-store-chroma`、`spring-ai-starter-model-openai`（只用 embedding） | 索引與檢索（5.1） |
+| kb-service、ai-assist-service | `spring-boot-starter-amqp` | kb 消費 `ticket.closed`（5.1）；ai-assist 消費 `ticket.created`、發布 `ticket.jev.result`（5.2） |
+| dashboard-service（新模組，加入根 pom 的 modules） | 比照 notification-service 的 pom：web、data-jpa、actuator、amqp、MySQL 驅動、lombok，測試用 H2；另加 `spring-boot-starter-validation`、`spring-boot-starter-oauth2-resource-server` | CQRS 查詢端（8.4、9.5） |
+| ticket、kb、ai-assist、dashboard | `springdoc-openapi-starter-webmvc-ui` 2.6.x（版本寫在根 pom） | API 文件 |
+| 根 pom | `jacoco-maven-plugin`（版本寫在根 pom） | 覆蓋率報告與門檻 |
+
+- 測試用的本機假伺服器沿用現有做法：JDK 內建的 `com.sun.net.httpserver`。不新增 WireMock、Testcontainers 等測試依賴。
+
+**API 文件（SpringDoc）：**
+- 使用 `springdoc-openapi-starter-webmvc-ui` 2.6.x（對應 Spring Boot 3.3）。適用 ticket-service、kb-service、ai-assist-service、dashboard-service；notification-service 沒有業務 API，不加。
+- 路徑：Swagger UI 為 `/swagger-ui.html`，OpenAPI 文件為 `/v3/api-docs`，都不需 Token（4.1）。其他端點的驗證不得因此放寬。
+- 定義 Bearer JWT security scheme，可在 Swagger UI 貼上 Token 呼叫 API。
+- 主要端點須寫摘要、說明、請求範例與可能的錯誤碼（9.3）。`/internal/**` 照列，並註明只限服務帳號。
+
+**測試與覆蓋率（JaCoCo）：**
+- 根 pom 設定 `jacoco-maven-plugin`。各模組在 `mvn -q test` 時產生報告，位於 `<模組>/target/site/jacoco/index.html`。
+- 覆蓋率以行覆蓋率計，每個模組分別達標：m2（12/10）≥ 40%，m3（12/20）≥ 60%。
+  - 門檻以 `jacoco:check` 綁在 `verify` 階段，以 `mvn -q verify` 檢查。
+  - 門檻設定後，CLAUDE.md 的驗證指令改為 `mvn -q verify`（含測試與門檻；2026-12-07 定案）。
+  - 只排除 `*Application` 啟動類別。
+- 自動化測試不呼叫真實的外部 AI、Jev 與 Chroma，一律用假物件或本機假伺服器。需要金鑰的真實整合測試命名為 `*IT`，無金鑰時跳過（2026-12-04 已有先例）。
+- 測試種類：Service 層用 Mockito，Controller 用 MockMvc，Repository 用 `@DataJpaTest`。
+
+**JPA Auditing：**
+- ticket-service、kb-service 啟用 `@EnableJpaAuditing`，以自訂的 `DateTimeProvider` 取 Asia/Taipei 當地時間。ticket-service 沿用既有的 `Clock`，測試可固定時間。
+- kb-service：`articles.created_at`、`updated_at` 改用 `@CreatedDate`、`@LastModifiedDate`，取代 `@PrePersist`、`@PreUpdate`。同時修正原本使用 JVM 時區的問題（docs/log.md #29）。
+- ticket-service：只有 `tickets.updated_at` 改用 `@LastModifiedDate`；`created_at` 維持由建單服務指定（6.5）。
+- 不新增 `created_by` 等欄位；操作者已記在轉移歷程（9.3）。
+
+**Docker Compose 與設定：**
+- 每個服務一個 multi-stage Dockerfile（比照現有服務），compose 列出全部服務（2.1），`docker compose up -d` 一鍵啟動。
+- 每個服務有 healthcheck（`/actuator/health`）與自己的 log Volume（4.2）。
+- 啟動依賴：
+  - 有資料庫的服務等 MySQL healthy。
+  - kb-service 不等 Chroma：向量庫延後到第一次使用時才初始化（5.1）。
+  - RabbitMQ：
+    - 以消費事件為主要功能的 notification-service、dashboard-service 等 RabbitMQ healthy（比照 notification-service 現況）。
+    - ticket-service、kb-service、ai-assist-service 不等，在背景重新連線，RabbitMQ 不可用時 HTTP API 照常運作。
+  - 不等 Keycloak：啟動不需要連線。取得 Client Credentials Token 時才需要，失敗時依 5.1 退回。
+- 環境變數：
+  - 必填（缺值時 compose 無法啟動）：既有的資料庫、RabbitMQ、Keycloak 密碼；新增 `DASHBOARD_DB_PASSWORD`、`TICKET_SERVICE_CLIENT_SECRET`。
+  - 選填：`OPENAI_API_KEY`、`OPENAI_CHAT_MODEL`、`JEV_API_KEY`。
+    - 未設定時服務照常啟動，AI 功能依各自的降級規則處理（5.1、5.2）。
+    - Spring AI 要求 api-key 非空，設定檔的預設值用不具意義的佔位字串（例如 `not-configured`），呼叫時才失敗。不得放真實金鑰。
+  - `.env.example` 只放變數名稱與假值，新增的變數由使用者手動加入（6.5）。
+- README 須列出：
+  - 架構圖、啟動步驟。
+  - 環境變數表、服務與連接埠表（2.1）、API 清單（第 9 節）。
+  - 既有 Volume 的手動步驟：建立 `dashboard_db` 與帳號、在 Keycloak 新增 client `ticket-service` 與角色 `SERVICE`。
+
+**交付文件（m3）：**
+- `docs/rag-eval.md`：
+  - 至少 5 組問答，比較有無 RAG（以 `useRag=false` 取得無 RAG 的回答）。
+  - 記錄 chunk size、Top-K、相關度門檻的調整與結果；調整後的值回寫本文件 5.1。
+- 架構文件 v2：在本文件新增「實作心得與踩雷」「資料一致性策略」「已知弱點與改進方向」三節。
+- Swagger UI 截圖放在 `docs/images/`。README 附 JaCoCo 覆蓋率摘要。
+- Compose 驗收紀錄：
+  - 目標：在新的資料 Volume 上一鍵啟動，記錄各服務 healthy、主流程可走通，寫在 docs/log.md。
+  - 做法：
+    - 先停止既有專案（`docker compose stop`，或不加 `-v` 的 `docker compose down`），避免主機連接埠衝突。
+    - 再以不同的 compose project 名稱啟動。
+    - 不刪除既有 Volume（CLAUDE.md 禁止事項）。
+  - 限制：
+    - 資料 Volume（MySQL、RabbitMQ、Chroma）會是新的。
+    - log Volume 的名稱固定，會沿用既有的。
+
+## 11. 修訂紀錄
 
 | 日期 | 內容 |
 |---|---|
@@ -507,3 +1061,4 @@ articles
 | 2026-12-04 | 定案 Jev 職責：不參與選組與改派，只做例外標記（主管介入、資安事件，門檻 0.7，只標記不通知）、工單打分與問答把關；建單後經 RabbitMQ 非同步觸發與寫回，不需服務帳號；`tickets` 新增 `needs_escalation`、`security_incident`；問答由 Jev 判斷是否找不到，失敗退回相關度門檻（第 1、2、3.4、4、4.1、5.1、5.2、5.3、新增 5.4、6.3、第 7 節、8.1、9.1） |
 | 2026-12-04 | 定案 Jev 結果訊息格式：routing key 為 `ticket.created`、`ticket.jev.result`，JSON 欄位用 camelCase，分數由 ai-assist-service 換算後送出，超出範圍的分數存 `NULL` 並記 WARN（5.2、5.3）；第 7 節勾選 RabbitMQ 消費失敗策略 |
 | 2026-12-04 | 定案 Jev 兩種訊息帶 `eventId` 並列出完整欄位，定案兩個消費佇列與死信佇列名稱（沿用 notification-service 的命名）（5.2） |
+| 2026-12-07 | 梳理里程碑二、三的完整規格。定案內容：<br>• AI 分類接入建單：交易外同步呼叫，失敗退回請求的值。<br>• 服務間驗證：Client Credentials（client `ticket-service`、角色 `SERVICE`），代使用者的呼叫轉傳 Token。<br>• RAG (b)(c)(d) 的索引、搜尋、補索引、問答與已結案工單收錄。<br>• Jev (b)(c) 先依概念格式實作。<br>• dashboard-service：讀取模型、事件快照與版本、兩個 API。<br>• 工單查詢 API、7 天自動結案、SpringDoc、JaCoCo、JPA Auditing、ai-assist-service 容器化與日誌。<br>補記已實作的轉派 API、AI 端點、錯誤碼與 notification_db。新增 2.1 連接埠表、6.5、8.3～8.5、9.4～9.6 與第 10 節；修訂紀錄由第 10 節改為第 11 節。<br>審查後追加定案：<br>• 分類新增 `OTHER`（走預設組別）。<br>• chat 改為須帶一個業務角色。<br>• Jev (c) 判斷與回答都用全部 Top-K。<br>• kb-service 啟動不依賴 Chroma（延後初始化）。<br>• 取 Token 逾時 3 秒。<br>• NULL 排序改用可攜寫法。<br>• 查詢 API 的檢查順序與排序方向。<br>• `suggestedTeam` 只供顯示。<br>（第 1～4、4.1、4.2、5.1、5.2、5.4、6.3～6.5、第 7～11 節） |
