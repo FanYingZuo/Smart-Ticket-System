@@ -1,0 +1,28 @@
+spring:
+  application:
+    name: dashboard-service
+  datasource:
+    url: jdbc:mysql://localhost:3306/dashboard_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Taipei
+    # 專屬帳號 dashboard，只授權 dashboard_db（architecture.md 2.1）；密碼只從環境變數 DASHBOARD_DB_PASSWORD 讀取
+    username: dashboard
+    password: ${DASHBOARD_DB_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: 5672
+    username: app
+    password: ${RABBITMQ_PASSWORD}
+    listener:
+      simple:
+        # 失敗的訊息不放回原佇列，交給死信佇列（重試與死信見 dashboard.retry 與 ConsumerConfig）
+        default-requeue-rejected: false
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
+
+server:
+  port: 8080

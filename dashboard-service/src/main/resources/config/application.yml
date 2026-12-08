@@ -1,0 +1,44 @@
+# 本檔放在 classpath:/config/：
+# src/test/resources/application.yml 會整份覆蓋 classpath:/application.yml，
+# 放在這裡可讓測試與正式環境使用同一份設定（安全、重試與 log 格式）。
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # 驗證 Keycloak 發出的 JWT（architecture.md 4.1）。issuer 須與 Token 的 iss 相同；
+          # jwk-set-uri 是本服務取得驗證金鑰的位址（容器網路）。兩者都設定時，啟動不需要連到 Keycloak。
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8080/realms/smart-ticket}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8080/realms/smart-ticket/protocol/openid-connect/certs}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  health:
+    rabbit:
+      # 健康檢查不依賴 RabbitMQ：連線會自動恢復，暫時中斷不應判定本服務不健康
+      enabled: false
+
+dashboard:
+  retry:
+    # 消費失敗的本地重試（architecture.md 6.4）：失敗後最多再重試 max-retries 次，間隔從 initial-interval 起依 multiplier 遞增
+    # （預設 1s、2s、4s），仍失敗就以死信佇列保存。毒訊息（無法解析、型別不符）不重試，直接進死信佇列。
+    max-retries: 3
+    initial-interval: 1s
+    multiplier: 2.0
+    max-interval: 10s
+
+logging:
+  pattern:
+    # 每筆 log 在層級後面印出 request id（請求以外的 log 顯示 []）
+    level: "%5p [%X{requestId:-}]"
+  level:
+    # SQL 錯誤訊息含欄位值，不寫進 log（architecture.md 4.2）
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "off"
+    # 以下 logger 會把例外訊息或請求內容原文寫進 log，對應的錯誤回應改由 ErrorLogValve 記錄
+    org.springframework.web.servlet.mvc.support.DefaultHandlerExceptionResolver: error
+    org.apache.coyote.http11.Http11Processor: warn
+    org.apache.tomcat.util.http.Parameters: warn
+    org.apache.tomcat.util.http.parser.Cookie: warn

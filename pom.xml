@@ -47,6 +47,7 @@
         <module>kb-service</module>
         <module>notification-service</module>
         <module>ai-assist-service</module>
+        <module>dashboard-service</module>
     </modules>
 
     <build>

@@ -4,6 +4,40 @@
 
 ---
 
+## 2026-12-08（二）討論記錄 #43
+
+**本次完成（/dispatch）：dashboard-service 核心模組（部署項目尚未做）**
+- 新模組 `dashboard-service`（根 pom 只新增 module 一行）：讀取模型 `ticket_sla_views`；事件消費 `dashboard.ticket-events`（綁定 `ticket.status.changed`、`ticket.reassigned`）；寫入規則依版本丟棄舊事件、冪等；重試 1s、2s、4s 後進死信 `dashboard.ticket-events.dlq`，毒訊息直接進死信。
+- 查詢 API：`GET /api/dashboard/sla`、`GET /api/dashboard/engineer-load`，限 ADMIN（非 ADMIN 或多業務角色 403，未帶 Token 401）；from 含、to 不含，from 晚於 to 回 400；比率 HALF_UP 4 位，分母 0 為 null；engineer-load 只算 ASSIGNED、PENDING。
+- SpringDoc（Bearer JWT）；request id 與錯誤 log 比照 ticket-service（4.2）；不含檔案分層、find-log。
+- 錯誤回應：新增 `MethodArgumentNotValidException`、`HttpMessageNotReadableException`、`MethodArgumentTypeMismatchException` 三個處理器，回 400 VALIDATION_FAILED，與 ticket-service 一致（checklist「格式全站一致」）。
+- 測試：移植 ticket-service 的 `ErrorLogTest`、`RequestIdTest`（補齊 ticket 版全部案例）、`SigningKeyUnavailableTest`（JWKS 不可達回 500）；`DeadLetterRecovererTest` 補 MDC 擷取斷言。移植時不適用的案例（409 狀態轉移、業務 404、鎖衝突、業務不一致例外）因 dashboard 無對應路徑而未移植，見審查結論。
+- 審查後的註解修正：`SafeLogMessage`、`ErrorReasons`、`ExceptionCaptureResolver`、`ErrorLogConfig`、`TicketSlaViewService` 補回與 ticket 版一致的說明（僅註解）。
+- 過程問題：實作者曾嘗試以 `rm -rf` 清除 surefire 報告，被權限拒絕，未刪除任何檔案。已記錄，後續派工仍禁止 rm。
+- tester：`JAVA_HOME=JDK 17 mvn -q verify`，EXIT=0。ticket 1048、kb 211、notification 64、ai-assist 107、dashboard 135，皆 0 failures、0 errors、0 skipped。JaCoCo 行覆蓋率：ticket 97.3%、kb 92.5%、notification 83.4%、ai-assist 92.0%、dashboard 96.0%，皆高於 0.40。
+- reviewer：兩輪審查，無阻擋項目（第一輪 3 項建議，第二輪阻擋項 B-1 已以移植測試解決）。
+
+**審查建議，本次保留（非阻擋）與理由：**
+- 並行寫入：目前 `@RabbitListener` 併發為 1，同一張工單的事件不會並行處理，符合版本丟棄語意。提高併發前須改為條件式 UPDATE 或樂觀鎖（已加註解於 `TicketSlaViewService`）。
+- `ticket_sla_views` 時間欄位：規格 8.4 寫 `DATETIME`，`ddl-auto: update` 產生 `datetime(6)`。與 ticket-service、notification-service 既有做法一致，保留；若 init-db 預先建表，以 `DATETIME` 為準。
+- requestId 不合法的處理不一致：dashboard 改用 header 或新產生的 id，notification 視為毒訊息。規格 4.2 對 header 的規定支持 dashboard 的做法，保留，但兩服務不一致須於架構文件 v2 說明。
+- 回應 body 的 fieldErrors key 取自請求的 Map key，未遮罩（log 端已遮罩）。目前 dashboard 沒有接收 `@RequestBody` 的端點，此路徑不可達；將來新增 Map 型 body 端點時須改用遮罩。
+- Boot 預設的 400 路徑（缺少參數、Header 缺漏、HandlerMethodValidation）不經本 handler，回應為 Boot 預設格式。目前端點無法觸發，ticket-service 亦同。將來新增端點時須補處理器。
+- 404、405 回 Spring 預設錯誤格式，ticket-service 亦同，保留。
+- 測試註解：`RequestIdTest` 的 Javadoc 寫「後半案例限單一執行緒」，實際整個類別限單一執行緒。僅註解不一致，待下次修改時一併修正。
+- `RequestIdTest` 的 `get()` 未使用類別欄位 `client`，行為正確，待下次修改時一併整理。
+- `DeadLetterRecovererTest` 的 `whenDeadLetterPublishFails` 未斷言例外路徑的 MDC 還原（`finally` 已處理），可選擇補上。
+
+**既有不穩定測試（已觀察，未修改）：**
+- 整體 verify 曾在 `ai-assist-service` 的 `ModelFailureLogTest`、`ticket-service` 的 `LogFileTest` 各失敗一次。單獨執行 `ModelFailureLogTest` 5 次全部通過，整體重跑全部通過。兩者都是等待非同步 log 寫入的固定時間上限測試，在整體負載下可能逾時。這些測試不在本次變更範圍，未修改；建議之後改為等待條件成立而非固定時間。
+
+**未決事項：**
+- dashboard-service 部署項目尚未做：Dockerfile、docker-compose（8085，`DASHBOARD_DB_PASSWORD` 必填）、`init-db` 建立 `dashboard_db` 與帳號 `dashboard`、log 分層保存與檔案輸出、find-log 納入、README 服務表與既有 MySQL 手動建庫步驟。因此 progress.md 的 dashboard 項目**未勾選**。
+- dashboard 的 Keycloak issuer 與 jwk-set-uri 預設為 localhost:8080，compose 須以環境變數覆寫。
+- 同上一則：`.env` 仍需使用者補上 `DASHBOARD_DB_PASSWORD`（在容器化任務前必須完成）。
+
+---
+
 ## 2026-12-08（二）討論記錄 #42
 
 **本次完成（/dispatch）：dashboard-service CQRS，ticket-service 端子步驟**
