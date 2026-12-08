@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -43,6 +44,9 @@ import org.springframework.test.context.DynamicPropertySource;
 class ModelFailureLogTest {
 
     private static final String SECRET = "FAKESECRET";
+
+    /** 等待 log 行的安全上限（秒），只防止永久卡住，正常情況下遠不會用到。 */
+    private static final int WAIT_LIMIT_SECONDS = 30;
 
     private static volatile int status;
     private static volatile long headerDelayMillis;
@@ -112,15 +116,25 @@ class ModelFailureLogTest {
 
         assertThat(response.statusCode()).isEqualTo(503);
         assertThat(response.body()).contains("AI_UNAVAILABLE").doesNotContain("失敗類型", "rootCause", "status=");
-        // 503 的錯誤紀錄（ErrorLogValve）在回應送出後才寫，需等到該行出現。
-        // 不能只等「有幾行」：同一個 request id 的 Tomcat 或 WARN 行會先出現，造成提早檢查
-        for (int i = 0; i < 250 && lines(output, requestId).stream().noneMatch(ModelFailureLogTest::isErrorLine); i++) {
+        // 503 的錯誤紀錄（ErrorLogValve）在回應送出後才寫，整體負載下可能晚於固定時間上限才出現，
+        // 因此以「預期行確實出現」為準等待；30 秒只是防止永久卡住的安全上限，不是正常等待時間。
+        // 不能只等「有幾行」：同一個 request id 的 Tomcat 或 WARN 行會先出現，造成提早檢查。
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_LIMIT_SECONDS);
+        while (!hasExpectedLines(lines(output, requestId), warning, expected) && System.nanoTime() < deadline) {
             Thread.sleep(20);
         }
+        // 逾時後仍執行下方斷言，失敗訊息會列出實際擷取到的相關行，方便除錯
         assertThat(lines(output, requestId))
+                .as("等待 %d 秒後 request %s 的相關 log 行", WAIT_LIMIT_SECONDS, requestId)
                 .anySatisfy(line -> assertThat(line).contains("WARN", warning, expected))
                 .anySatisfy(line -> assertThat(line)
                         .contains("ERROR", "-> 503 AI_UNAVAILABLE", "失敗類型 CALL_ERROR", expected));
+    }
+
+    private static boolean hasExpectedLines(List<String> lines, String warning, String expected) {
+        return lines.stream().anyMatch(line -> line.contains("WARN") && line.contains(warning) && line.contains(expected))
+                && lines.stream().anyMatch(line -> isErrorLine(line) && line.contains("失敗類型 CALL_ERROR")
+                        && line.contains(expected));
     }
 
     private static boolean isErrorLine(String line) {
