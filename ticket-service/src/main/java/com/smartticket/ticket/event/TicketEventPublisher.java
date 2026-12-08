@@ -14,4 +14,7 @@ public interface TicketEventPublisher {
 
     /** 轉派事件（architecture.md 9.6） */
     void publish(TicketReassignedEvent event);
+
+    /** 結案事件（architecture.md 9.6） */
+    void publish(TicketClosedEvent event);
 }

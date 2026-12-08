@@ -10,6 +10,7 @@ import com.smartticket.ticket.exception.ErrorCode;
 import com.smartticket.ticket.exception.TicketDataInconsistencyException;
 import com.smartticket.ticket.repository.PauseHistoryRepository;
 import com.smartticket.ticket.repository.StatusTransitionRepository;
+import com.smartticket.ticket.event.TicketClosedEvent;
 import com.smartticket.ticket.event.TicketEventDispatcher;
 import com.smartticket.ticket.event.TicketSnapshot;
 import com.smartticket.ticket.event.TicketStatusChangedEvent;
@@ -107,6 +108,8 @@ public class TicketTransitionService {
         if (fromStatus == TicketStatus.RESOLVED && toStatus == TicketStatus.ASSIGNED) {
             checkReopenWindow(ticketId, now);
         }
+        // 結案的解法摘要在寫入任何變更之前讀取，避免查詢觸發 auto flush 提前寫入工單
+        String resolution = toStatus == TicketStatus.CLOSED ? lastResolutionReason(ticketId) : null;
         // 臨時停班在本次轉移只讀一次，停表分鐘與逾期判定使用同一份日曆
         SlaCalculator slaCalculator = slaCalculatorProvider.current();
 
@@ -132,7 +135,23 @@ public class TicketTransitionService {
         eventDispatcher.publishStatusChangedAfterCommit(() -> new TicketStatusChangedEvent(
                 eventId, ticketId, fromStatus, toStatus, changedBy, now, requestId, TicketSnapshot.from(ticket)));
 
+        // 轉為 CLOSED：同樣在提交後發布「工單已結案」，供 kb-service 寫入相似工單檢索（architecture.md 5.1、9.6）。
+        // 事件內容在交易內已確定，不需要提交後的版本號。
+        if (toStatus == TicketStatus.CLOSED) {
+            eventDispatcher.publishClosedAfterCommit(new TicketClosedEvent(
+                    UUID.randomUUID().toString(), ticketId, ticket.getTitle(), ticket.getDescription(),
+                    ticket.getCategory(), ticket.getPriority(), resolution, now, requestId));
+        }
+
         return ticket;
+    }
+
+    /** 該工單最後一次轉為 RESOLVED 的轉移原因（解法摘要）；沒有原因時為 null（architecture.md 5.1）。 */
+    private String lastResolutionReason(Long ticketId) {
+        return statusTransitionRepository
+                .findFirstByTicketIdAndToStatusOrderByChangedAtDesc(ticketId, TicketStatus.RESOLVED)
+                .map(StatusTransition::getReason)
+                .orElse(null);
     }
 
     /**

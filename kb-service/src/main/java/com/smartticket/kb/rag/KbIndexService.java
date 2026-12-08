@@ -35,10 +35,10 @@ public class KbIndexService {
      * TokenTextSplitter 的參數（minChunkSizeChars、minChunkLengthToEmbed、maxNumChunks、keepSeparator）。
      * minChunkLengthToEmbed 由預設 5 改為 1，使短文章（少於 5 字）不會被靜默丟棄。
      */
-    private static final int MIN_CHUNK_SIZE_CHARS = 350;
-    private static final int MIN_CHUNK_LENGTH_TO_EMBED = 1;
-    private static final int MAX_NUM_CHUNKS = 10000;
-    private static final boolean KEEP_SEPARATOR = true;
+    static final int MIN_CHUNK_SIZE_CHARS = 350;
+    static final int MIN_CHUNK_LENGTH_TO_EMBED = 1;
+    static final int MAX_NUM_CHUNKS = 10000;
+    static final boolean KEEP_SEPARATOR = true;
 
     private final KbVectorStore vectorStore;
     private final ArticleRepository articleRepository;

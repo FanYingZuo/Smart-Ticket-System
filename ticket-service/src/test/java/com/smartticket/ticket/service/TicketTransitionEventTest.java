@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.smartticket.ticket.entity.Priority;
 import com.smartticket.ticket.entity.Ticket;
 import com.smartticket.ticket.entity.TicketStatus;
+import com.smartticket.ticket.event.TicketClosedEvent;
 import com.smartticket.ticket.event.TicketCreatedEvent;
 import com.smartticket.ticket.event.TicketEventDispatcher;
 import com.smartticket.ticket.event.TicketEventPublisher;
@@ -271,6 +272,9 @@ class TicketTransitionEventTest {
         final List<TicketCreatedEvent> createdEvents = new CopyOnWriteArrayList<>();
         /** 轉派事件（供 TicketReassignmentEventTest 使用） */
         final List<TicketReassignedEvent> reassignedEvents = new CopyOnWriteArrayList<>();
+        /** 結案事件（供 TicketClosedEventTest 使用） */
+        final List<TicketClosedEvent> closedEvents = new CopyOnWriteArrayList<>();
+        private volatile RuntimeException closedFailure;
         volatile String statusSeenByOtherConnection;
         volatile Integer historyCountSeenByOtherConnection;
         private volatile RuntimeException failure;
@@ -284,6 +288,8 @@ class TicketTransitionEventTest {
             events.clear();
             createdEvents.clear();
             reassignedEvents.clear();
+            closedEvents.clear();
+            closedFailure = null;
             failure = null;
             statusSeenByOtherConnection = null;
             historyCountSeenByOtherConnection = null;
@@ -324,6 +330,18 @@ class TicketTransitionEventTest {
                 throw failure;
             }
             reassignedEvents.add(event);
+        }
+
+        void failClosedWith(RuntimeException ex) {
+            closedFailure = ex;
+        }
+
+        @Override
+        public void publish(TicketClosedEvent event) {
+            if (closedFailure != null) {
+                throw closedFailure;
+            }
+            closedEvents.add(event);
         }
     }
 

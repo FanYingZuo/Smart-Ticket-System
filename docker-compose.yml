@@ -87,6 +87,9 @@ services:
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
       # 向量庫位址（architecture.md 5.1）。不 depends_on chroma：啟動不依賴 Chroma，向量庫於第一次使用時才連線
       CHROMA_URL: http://chroma:8000
+      # 「工單已結案」消費端（architecture.md 5.1）。不 depends_on rabbitmq：RabbitMQ 未就緒時在背景重新連線，與 ticket-service 相同
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PASSWORD: "${RABBITMQ_PASSWORD:?請在 .env 設定 RABBITMQ_PASSWORD，不可為空}"
     volumes:
       - kb-logs:/var/log/smart-ticket
     depends_on:

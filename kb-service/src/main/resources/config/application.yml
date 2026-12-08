@@ -73,3 +73,9 @@ logging:
     org.apache.coyote.http11.Http11Processor: warn
     org.apache.tomcat.util.http.Parameters: warn
     org.apache.tomcat.util.http.parser.Cookie: warn
+
+management:
+  health:
+    rabbit:
+      # 健康檢查不依賴 RabbitMQ：消費端在背景重新連線，RabbitMQ 未就緒時服務仍應為 UP（architecture.md 5.1）
+      enabled: false

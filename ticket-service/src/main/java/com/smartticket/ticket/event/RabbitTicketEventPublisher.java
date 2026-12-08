@@ -43,6 +43,11 @@ public class RabbitTicketEventPublisher implements TicketEventPublisher {
         send(TicketEventTopology.REASSIGNED_ROUTING_KEY, event, event.eventId(), event.requestId());
     }
 
+    @Override
+    public void publish(TicketClosedEvent event) {
+        send(TicketEventTopology.CLOSED_ROUTING_KEY, event, event.eventId(), event.requestId());
+    }
+
     private void send(String routingKey, Object event, String eventId, String requestId) {
         byte[] body;
         try {

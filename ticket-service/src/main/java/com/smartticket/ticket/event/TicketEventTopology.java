@@ -16,6 +16,8 @@ public final class TicketEventTopology {
     public static final String CREATED_ROUTING_KEY = "ticket.created";
     /** 轉派事件（architecture.md 9.6，2026-12-07 新增） */
     public static final String REASSIGNED_ROUTING_KEY = "ticket.reassigned";
+    /** 結案事件（architecture.md 9.6，2026-12-07 新增）：工單轉為 CLOSED 後發布，供 kb-service 寫入相似工單檢索 */
+    public static final String CLOSED_ROUTING_KEY = "ticket.closed";
     /** 訊息 header：request id（architecture.md 4.2） */
     public static final String REQUEST_ID_HEADER = "X-Request-Id";
 

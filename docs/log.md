@@ -4,6 +4,40 @@
 
 ---
 
+## 2026-12-09（三）討論記錄 #46
+
+**本次完成（/dispatch）：Chroma RAG (d) 相似歷史工單**
+- ticket-service：轉為 CLOSED 的交易提交後發布 `ticket.closed`（`TicketClosedEvent`，欄位依 9.6）。resolution 取最後一次轉為 RESOLVED 的 reason，在寫入前查詢；發布失敗只記 ERROR，不回滾。
+- kb-service：新增 `spring-boot-starter-amqp`；消費 `kb.ticket-closed`（綁定 `ticket.closed`），死信 `kb.ticket-closed.dead` → `kb.ticket-closed.dlq`。重試 3 次（1s、2s、4s）寫死於 `ConsumerRetry`。
+- 寫入 `TicketIndexService`：先刪除該工單 `TICKET` 向量再寫入，向量 id `TICKET-{id}-{chunkIndex}`，metadata 與 5.1 一致；category 為 null 或空白時省略。
+- 使用者決定（AskUserQuestion，2026-12-09，已寫入 architecture.md 5.1 與第 11 節）：
+  - 段落格式：description 接換行 +「解法：」+ resolution，resolution 為 null 時省略。
+  - description 與 resolution 皆 null 或空白：不寫入，只刪舊向量。
+  - 毒訊息嚴格檢查：title 缺漏或非字串、eventId 缺漏或非 UUID、ticketId 非整數 → 直接進死信。
+- 總管自行決定（規格未定，見下方審查）：
+  - kb-service 宣告 topic exchange `ticket.events` 與 DLX（同參數、冪等）。
+  - kb-service 不設 enabled 開關，測試以 `auto-startup=false` 停用監聽。
+  - description、resolution、category 的空白字串視為沒有值。
+  - 毒訊息中 description、category、resolution 型別不符也判為毒訊息。
+  - title 為空白字串時維持現行行為（不判毒訊息，以原樣寫入），由 `blankTitle_isAcceptedAsIs_currentBehavior` 記錄。
+- `docker-compose.yml`：kb-service 新增 `RABBITMQ_HOST`、`RABBITMQ_PASSWORD`（`:?` 必填），不 `depends_on` rabbitmq。
+- `management.health.rabbit.enabled=false`（kb-service 的 `config/application.yml`，與 ticket-service 相同）：RabbitMQ 未就緒時 health 不因此變 DOWN。
+- 審查（reviewer）：無阻擋。5 項建議中 4 項已修正（category 空白判斷、`TicketClosedHandler.Message.toString` 不輸出內容、空白字串測試、import 順序）。
+- 審查建議保留（不修改）與理由：
+  - 建議 3：description 為 null、resolution 有值時，內容為「解法：…」（無前置換行）。這是實作判斷，規格只定義 resolution 為 null 的情況，本次不另改 architecture.md。
+  - 建議 f（實作者宣告 f）：`management.health.rabbit.enabled=false` 不違反 architecture.md。第 10 節要求 RabbitMQ 不可用時 HTTP API 照常運作，第 4 節與 2.1 只要求 healthcheck 端點存在，未要求反映 RabbitMQ 狀態。
+  - 建議 4 的缺口：`TicketClosedListener`（header 非 String 時傳 null）與 recovery backoff 目前沒有直接測試。「EMPLOYEE 搜不到工單、ENGINEER 搜得到」依既有 `KbSearchServiceTest` 與 `KbVectorStoreFilterTest` 的 filter 層級測試，本次未新增端到端證據。
+- tester：`JAVA_HOME=JDK 17 mvn -q verify`，EXIT=0。ticket 1059、kb 262、notification 64、ai-assist 107、dashboard 160，皆 0 failures、0 errors、0 skipped。JaCoCo 行覆蓋率：ticket 97.3%、kb 93.4%、notification 83.4%、ai-assist 92.0%、dashboard 95.2%，皆高於 0.40。
+
+**未決事項：**
+- 未執行 `docker compose up` 與真實 RabbitMQ、Chroma 的端到端驗證（本次以假物件與測試替身）。compose 的環境變數只做靜態檢查。
+- 既有 `.env` 需使用者確認已有 `RABBITMQ_PASSWORD`（既有）與 `DASHBOARD_DB_PASSWORD`；`.env.example` 的 `DASHBOARD_DB_PASSWORD` 修改為使用者既有修改，未納入本次 commit。
+- ai-assist-service 的問答來源顯示「工單 #id」不在本任務範圍，未實作。
+- 7 天自動結案尚未實作，因此目前沒有觸發 `ticket.closed` 的系統動作路徑（屬里程碑三）。
+- RAG (d) 上線前已結案的工單不會收錄，也不補收（規格已知限制）。
+
+---
+
 ## 2026-12-09（三）討論記錄 #45
 
 **本次完成（/dispatch）：dashboard-service 日誌分層保存、find-log 納入、README 日誌段（dashboard-service CQRS 最後子步驟）**

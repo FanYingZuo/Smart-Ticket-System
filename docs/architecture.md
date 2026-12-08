@@ -411,8 +411,11 @@
   - ticket-service 在轉為 CLOSED 的交易提交後，發布 `ticket.closed`（9.6）。
   - kb-service 以佇列 `kb.ticket-closed` 消費，寫入同一個 collection（`sourceType=TICKET`，`sourceId` 為工單 id）。
   - 內容是標題、描述與解法摘要。解法摘要取該工單最後一次轉為 RESOLVED 時的轉移 `reason`，可為 null。
+  - **段落格式（2026-12-09 定案）**：標題只放在 metadata 與「標題：…」前綴（比照文章，儲存的 content 不含標題行）。儲存的 content 為 `description` 接換行，再接「解法：」加 `resolution`；`resolution` 為 null 時省略「解法：」段。
+  - **兩者皆為 null（2026-12-09 定案）**：不寫入新段落，只刪除該工單既有的 `TICKET` 向量。
 - **冪等**：先刪除該工單的全部向量再寫入，重複收到事件結果相同。
-- **失敗處理**：比照既有消費端：重試 3 次後進死信，毒訊息直接進死信。embedding 或 Chroma 失敗屬於可重試的失敗。
+- **失敗處理**：比照既有消費端：重試 3 次（1s、2s、4s）後進死信；毒訊息直接進死信。embedding 或 Chroma 失敗屬於可重試的失敗。
+- **毒訊息（2026-12-09 定案，嚴格檢查）**：`title` 缺漏或非字串、`eventId` 缺漏或非 UUID、`ticketId` 非整數，皆視為毒訊息，直接進死信（比照 `JevResultHandler`）。
 - **RabbitMQ 連線**：kb-service 比照 ticket-service，不 `depends_on` rabbitmq，在背景重新連線。
 - **權限**：Metadata Filtering 見上方搜尋 API。問答來源標示 `sourceType`，工單顯示為「工單 #id」。
 - **資料邊界**：kb-service 只保存檢索用的副本（向量與段落文字），不保存工單本身，也不讀 ticket_db。
@@ -1077,3 +1080,4 @@ ticket_sla_views                          -- CQRS 讀取模型，每張工單一
 | 2026-12-08 | 定案 ai-assist-service 的模型呼叫不重試，HTTP 連線逾時 5 秒、讀取逾時 20 秒（5.1） |
 | 2026-12-08 | RAG (c) 定案：問答端對 kb-service 的其他 4xx，9.3 格式的原樣轉傳，其餘 503 `KB_SERVICE_UNAVAILABLE`（5.1） |
 | 2026-12-08 | RAG (b) 實作定案：Spring AI 原生 Chroma 向量庫不相容，改自寫 `VectorStore` 呼叫 Chroma v2 REST；補索引的向量庫失敗回 200 並記 ERROR；topK 接受少於 topK；補索引與即時異動的競態列為已知限制；kb-service 的 embedding 讀取逾時 20 秒；切段最小長度改為 1（5.1、第 7 節） |
+| 2026-12-09 | RAG (d) 實作細節定案（5.1「相似歷史工單」、9.6）：TICKET 段落格式為 description 接「解法：」加 resolution（resolution 為 null 時省略）；兩者皆 null 時只刪舊向量、不寫入；`ticket.closed` 消費端對 title、eventId、ticketId 的欄位異常嚴格判為毒訊息（9.6） |

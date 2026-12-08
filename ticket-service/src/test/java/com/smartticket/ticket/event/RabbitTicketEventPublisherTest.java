@@ -48,6 +48,44 @@ class RabbitTicketEventPublisherTest {
                 snapshot());
     }
 
+    private static TicketClosedEvent closed(String resolution) {
+        return new TicketClosedEvent("5e6f7a8b-1111-4222-8333-444455556677", 7L, "螢幕無法顯示", "開機後黑屏",
+                "NETWORK", Priority.P2, resolution, LocalDateTime.of(2026, 12, 8, 10, 0, 0), "req-c");
+    }
+
+    @Test
+    void sendsClosedEventWithClosedRoutingKeyAndExpectedFields() throws IOException {
+        publisher.publish(closed("已更換螢幕排線"));
+
+        ArgumentCaptor<Message> captor = ArgumentCaptor.forClass(Message.class);
+        verify(rabbitTemplate).send(eq("ticket.events"), eq("ticket.closed"), captor.capture());
+        Message message = captor.getValue();
+        assertThat(message.getMessageProperties().getMessageId()).isEqualTo("5e6f7a8b-1111-4222-8333-444455556677");
+        assertThat((Object) message.getMessageProperties().getHeader("X-Request-Id")).isEqualTo("req-c");
+
+        JsonNode json = objectMapper.readTree(new String(message.getBody(), StandardCharsets.UTF_8));
+        assertThat(json.get("eventId").asText()).isEqualTo("5e6f7a8b-1111-4222-8333-444455556677");
+        assertThat(json.get("ticketId").asLong()).isEqualTo(7L);
+        assertThat(json.get("title").asText()).isEqualTo("螢幕無法顯示");
+        assertThat(json.get("description").asText()).isEqualTo("開機後黑屏");
+        assertThat(json.get("category").asText()).isEqualTo("NETWORK");
+        assertThat(json.get("priority").asText()).isEqualTo("P2");
+        assertThat(json.get("resolution").asText()).isEqualTo("已更換螢幕排線");
+        assertThat(json.get("closedAt").asText()).isEqualTo("2026-12-08T10:00:00");
+        assertThat(json.get("requestId").asText()).isEqualTo("req-c");
+        assertThat(json.has("status")).isFalse();
+    }
+
+    @Test
+    void sendsClosedEventWithNullResolution() throws IOException {
+        publisher.publish(closed(null));
+
+        ArgumentCaptor<Message> captor = ArgumentCaptor.forClass(Message.class);
+        verify(rabbitTemplate).send(eq("ticket.events"), eq("ticket.closed"), captor.capture());
+        JsonNode json = objectMapper.readTree(captor.getValue().getBody());
+        assertThat(json.get("resolution").isNull()).isTrue();
+    }
+
     @Test
     void sendsJsonToEventsExchangeWithStatusChangedRoutingKey() throws IOException {
         publisher.publish(event("req-1"));

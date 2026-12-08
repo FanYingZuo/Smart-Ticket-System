@@ -52,6 +52,14 @@ public class TicketEventDispatcher {
         runAfterCommit(() -> publishCreatedSafely(event));
     }
 
+    /**
+     * 在轉為 CLOSED 的轉移交易內呼叫：提交後發布「工單已結案」事件（architecture.md 5.1、9.6）。
+     * 事件內容在交易內已確定（不含版本號），因此直接傳入；無交易分支同 {@link #publishAfterCommit}。
+     */
+    public void publishClosedAfterCommit(TicketClosedEvent event) {
+        runAfterCommit(() -> publishClosedSafely(event));
+    }
+
     private static void runAfterCommit(Runnable action) {
         // 有交易：登記 afterCommit，事件在提交成功後才發布。
         // 無交易：直接執行，不等待提交；此分支不保證快照 version 為提交後的值，僅供非正式路徑使用（見上方 Javadoc）。
@@ -95,6 +103,16 @@ public class TicketEventDispatcher {
             // 理由同上。轉派已提交，不回滾；只記 eventId、ticketId 與例外類型。
             LOG.error("工單轉派事件發布失敗，轉派已提交，通知不會送出：eventId={} ticketId={} 例外類型={}",
                     eventId, ticketId, ex.getClass().getSimpleName());
+        }
+    }
+
+    private void publishClosedSafely(TicketClosedEvent event) {
+        try {
+            publisher.publish(event);
+        } catch (Exception ex) {
+            // 理由同上。事件含 title、description、resolution，只記 eventId、ticketId 與例外類型。
+            LOG.error("工單結案事件發布失敗，轉為 CLOSED 已提交，此工單不會收錄於相似工單檢索：eventId={} ticketId={} 例外類型={}",
+                    event.eventId(), event.ticketId(), ex.getClass().getSimpleName());
         }
     }
 

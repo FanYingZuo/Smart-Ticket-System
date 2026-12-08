@@ -34,6 +34,11 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
         </dependency>
+        <!-- 「工單已結案」消費端（architecture.md 5.1、9.6）：RabbitMQ 連線比照 ticket-service -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-amqp</artifactId>
+        </dependency>
         <!-- 索引與檢索（architecture.md 5.1、10）：只用 embedding，不用 chat 模型 -->
         <dependency>
             <groupId>org.springframework.ai</groupId>

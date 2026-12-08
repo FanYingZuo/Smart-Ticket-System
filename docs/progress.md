@@ -141,7 +141,7 @@
   - README 補上服務表與「既有 Volume 手動建庫」的步驟。
   - 規格見 architecture.md 8.4、9.5、9.6、2.1、4.2。
 - [ ] 【人工】既有 MySQL 的手動步驟（依 README）：建立 `dashboard_db` 與帳號 `dashboard`，並在 `.env` 設定 `DASHBOARD_DB_PASSWORD`。在上一個任務完成後做。
-- [ ] Chroma RAG (d) 相似歷史工單：
+- [x] Chroma RAG (d) 相似歷史工單：
   - ticket-service：轉為 CLOSED 提交後發布 `ticket.closed`。
   - kb-service：以 `kb.ticket-closed` 消費並寫入 `sourceType=TICKET` 的向量（冪等），失敗時重試後進死信。
   - 以測試證明 `EMPLOYEE` 搜不到工單、`ENGINEER` 搜得到。

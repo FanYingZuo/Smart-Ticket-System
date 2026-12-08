@@ -10,6 +10,7 @@ import com.smartticket.ticket.entity.Priority;
 import com.smartticket.ticket.entity.Ticket;
 import com.smartticket.ticket.entity.TicketStatus;
 import com.smartticket.ticket.event.RabbitTicketEventPublisher;
+import com.smartticket.ticket.event.TicketClosedEvent;
 import com.smartticket.ticket.event.TicketCreatedEvent;
 import com.smartticket.ticket.event.TicketEventDispatcher;
 import com.smartticket.ticket.event.TicketEventPublisher;
@@ -323,6 +324,12 @@ class TicketCreatedEventTest {
 
         @Override
         public void publish(TicketReassignedEvent event) {
+            attempts.add(event);
+            published.add(event);
+        }
+
+        @Override
+        public void publish(TicketClosedEvent event) {
             attempts.add(event);
             published.add(event);
         }

@@ -18,6 +18,17 @@ spring:
   sql:
     init:
       mode: always
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: 5672
+    username: app
+    password: ${RABBITMQ_PASSWORD}
+    # 連不上 RabbitMQ 時最多等這段時間，之後由監聽容器在背景重新連線，不影響服務啟動（architecture.md 5.1）
+    connection-timeout: 3s
+    listener:
+      simple:
+        # 監聽器使用專用工廠（TicketClosedConsumerConfig），此設定只影響預設工廠；與 ticket-service 一致
+        default-requeue-rejected: false
 
 management:
   endpoints:
