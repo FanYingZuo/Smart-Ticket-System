@@ -115,7 +115,7 @@
   - `data.sql` 改為 `articles` 表為空時才插入。
   - compose：kb-service 傳入 `OPENAI_API_KEY`、`CHROMA_URL=http://chroma:8000`，不 `depends_on` chroma。
   - 規格見 architecture.md 5.1「RAG 索引與檢索」、8.5、9.2。
-- [ ] Chroma RAG (c) 問答（ai-assist-service）：
+- [x] Chroma RAG (c) 問答（ai-assist-service）：
   - `POST /api/assistant/ask`：轉傳使用者 Token 呼叫搜尋，相關度門檻 0.4、Top-K 4，低於門檻不呼叫模型。
   - 回應 `answered`、`answer`、`sources`、`judgedBy`；`ADMIN` 可帶 `useRag=false`。
   - 錯誤碼 `KB_SERVICE_UNAVAILABLE`、`AI_UNAVAILABLE`。

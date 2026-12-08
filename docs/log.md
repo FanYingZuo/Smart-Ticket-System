@@ -4,6 +4,34 @@
 
 ---
 
+## 2026-12-08（二）討論記錄 #39
+
+**本次完成（/dispatch）：Chroma RAG (c) 問答（ai-assist-service）**
+- `POST /api/assistant/ask`：question 去頭尾空白後 1–1000 字；`useRag=false` 只限 ADMIN；須帶一個業務角色；角色與 ADMIN 檢查都在呼叫 kb 或模型之前。
+- 以使用者 Token 與同一個 request id 呼叫 kb-service `POST /api/kb/search`（topK 4、逾時 5 秒）。沒有結果時 `NO_RESULTS`；score 低於 0.4 全部不到門檻時 `THRESHOLD`，兩者都不呼叫模型。
+- 足以回答時，把門檻以上的結果（編號、標題、內容）放進 prompt，逾時 20 秒。sources 只取自交給模型的結果，同一來源只列最高分一次。
+- kb-service 錯誤映射（5.1 定案，經使用者選擇「比照 ticket-service」）：401 → 401、403 → 403、其他 4xx 符合 9.3 格式的原樣轉傳，其餘與 5xx、逾時、連不上、2xx 格式不符 → 503 `KB_SERVICE_UNAVAILABLE`。模型失敗、逾時、空回應 → 503 `AI_UNAVAILABLE`。
+- compose：ai-assist-service 加入 `KB_SERVICE_URL: http://kb-service:8080`，其他服務未動。
+- 審查發現的 bug 已修正：kb 回 2xx 且 `results` 含 null 或缺欄位時，原本會拋 NPE（對外 500），也會把缺欄位當成 0 接受。現在逐欄位檢查，任何不符都回 503，並有測試覆蓋。
+- 移除未使用的測試方法；spec 的文件引用修正為 5.1「對話式操作」（審查指出先前的引用錯誤）。
+- tester（JDK 17，`mvn -q test`）通過：ticket-service 1031、kb-service 205、notification-service 64、ai-assist-service 104，共 1404 項，EXIT=0。AskApiTest 14 項全部通過。
+
+**實作判斷（規格未明寫，已記錄）：**
+- 通過門檻並由模型回答時，`judgedBy=THRESHOLD`（Jev (c) 上線前唯一可能值，與 5.4 降級段一致）。
+- 模型成功回答時 `answered=true`，包含 `useRag=false` 的情況。
+- kb 的 `message` 原樣轉給呼叫端（與 ticket-service 的做法相同）。kb 欄位級驗證訊息不轉傳。
+- 錯誤碼 `code` 須為大寫英文加底線，`message` 須為非空白字串，狀態碼須為 Spring 認得的 HTTP 狀態，才視為 9.3 格式。未知狀態碼（如 499）→ 503。
+- 設定鍵名 `ai.rag.timeout`（模型逾時 20 秒）為實作者取名，規格只寫「逾時 20 秒」。
+- sourceId 只接受整數（JSON 數值）；title 接受空字串，只要求是字串。規格寫「數值」與「標題」，未規定小數或空字串，若 kb 實際送出小數 id 或空標題需再確認。
+
+**未決事項：**
+- 本次未做實機驗證：kb-service 與 OpenAI 的真實呼叫需要 `OPENAI_API_KEY`，已列在 progress.md 的【人工】項目（「設定 `OPENAI_API_KEY` 後實測」）。
+- `.env` 仍需使用者補上 `NOTIFICATION_DB_PASSWORD`、`TICKET_SERVICE_CLIENT_SECRET`、`DASHBOARD_DB_PASSWORD`（後者在 dashboard 任務前）。
+- 覆蓋率未檢查（JaCoCo 門檻尚未設定）。
+- 前次審查的非阻擋建議（StartupBackfill 的完成訊息、kb retry 與 Chroma REST 逾時未寫入規格）仍在 log #38 中，本次未處理。
+
+---
+
 ## 2026-12-08（二）討論記錄 #38
 
 **本次完成（/dispatch）：Chroma RAG (b) 索引與檢索（kb-service）**

@@ -141,6 +141,8 @@ services:
       KEYCLOAK_ISSUER_URI: http://localhost:8080/realms/smart-ticket
       KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/smart-ticket/protocol/openid-connect/certs
       TICKET_SERVICE_URL: http://ticket-service:8080
+      # RAG 問答呼叫 kb-service 搜尋（architecture.md 9.4）
+      KB_SERVICE_URL: http://kb-service:8080
       # 選填：未設定時傳入空字串，服務改用佔位金鑰與預設模型照常啟動，AI 呼叫時才失敗
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
       OPENAI_CHAT_MODEL: "${OPENAI_CHAT_MODEL:-}"

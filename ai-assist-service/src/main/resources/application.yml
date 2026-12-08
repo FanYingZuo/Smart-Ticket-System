@@ -68,6 +68,19 @@ ai:
     ticket-service-url: ${TICKET_SERVICE_URL:http://localhost:8081}
     # 呼叫 ticket-service 的連線與讀取逾時
     ticket-service-timeout: 5s
+  rag:
+    # RAG 問答（architecture.md 5.1「RAG 問答」）。Top-K 預設 4
+    top-k: 4
+    # 相關度門檻（score ≥ 門檻才交給模型）；Jev (c) 上線前使用。rag-eval 時依實測調整
+    similarity-threshold: 0.4
+    # 呼叫模型的整體逾時
+    timeout: 20s
+    # kb-service 位址；compose 內為 http://kb-service:8080（architecture.md 9.4）
+    kb-service-url: ${KB_SERVICE_URL:http://localhost:8082}
+    # 呼叫 kb-service 搜尋的連線與讀取逾時
+    kb-service-timeout: 5s
+    # 找不到相關內容時的固定回答，可由設定檔調整
+    no-answer-message: 知識庫中找不到相關內容，建議建立工單由工程師協助。
   triage:
     # 呼叫模型的逾時；逾時視為分類失敗。須小於 ticket-service 的呼叫逾時 ticket.triage.timeout（10s）
     timeout: 8s

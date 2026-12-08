@@ -400,6 +400,7 @@
 - 錯誤：
   - kb-service 逾時、連不上或回 5xx：503 `KB_SERVICE_UNAVAILABLE`。
   - kb-service 回 401／403：以相同的狀態與錯誤碼回應。
+  - kb-service 回其他 4xx（2026-12-08 定案，比照 5.1「對話式操作」中 ticket-service 回 4xx 的做法）：回應符合 9.3 格式的，狀態與錯誤碼原樣轉傳；無法解析或不符格式的，回 503 `KB_SERVICE_UNAVAILABLE`。
   - 模型失敗或逾時：503 `AI_UNAVAILABLE`。
 - log 不記問題、回答與檢索內容。
 - 測試：kb-service 與模型都用本機假伺服器替代。
@@ -1074,4 +1075,5 @@ ticket_sla_views                          -- CQRS 讀取模型，每張工單一
 | 2026-12-07 | 梳理里程碑二、三的完整規格。定案內容：<br>• AI 分類接入建單：交易外同步呼叫，失敗退回請求的值。<br>• 服務間驗證：Client Credentials（client `ticket-service`、角色 `SERVICE`），代使用者的呼叫轉傳 Token。<br>• RAG (b)(c)(d) 的索引、搜尋、補索引、問答與已結案工單收錄。<br>• Jev (b)(c) 先依概念格式實作。<br>• dashboard-service：讀取模型、事件快照與版本、兩個 API。<br>• 工單查詢 API、7 天自動結案、SpringDoc、JaCoCo、JPA Auditing、ai-assist-service 容器化與日誌。<br>補記已實作的轉派 API、AI 端點、錯誤碼與 notification_db。新增 2.1 連接埠表、6.5、8.3～8.5、9.4～9.6 與第 10 節；修訂紀錄由第 10 節改為第 11 節。<br>審查後追加定案：<br>• 分類新增 `OTHER`（走預設組別）。<br>• chat 改為須帶一個業務角色。<br>• Jev (c) 判斷與回答都用全部 Top-K。<br>• kb-service 啟動不依賴 Chroma（延後初始化）。<br>• 取 Token 逾時 3 秒。<br>• NULL 排序改用可攜寫法。<br>• 查詢 API 的檢查順序與排序方向。<br>• `suggestedTeam` 只供顯示。<br>（第 1～4、4.1、4.2、5.1、5.2、5.4、6.3～6.5、第 7～11 節） |
 | 2026-12-07 | 定案取 Token 的位址由 `KEYCLOAK_TOKEN_URI` 設定（4.1）；分類回應的 category 缺少、空白或超過 255 字時，整筆視為分類失敗（5.1） |
 | 2026-12-08 | 定案 ai-assist-service 的模型呼叫不重試，HTTP 連線逾時 5 秒、讀取逾時 20 秒（5.1） |
+| 2026-12-08 | RAG (c) 定案：問答端對 kb-service 的其他 4xx，9.3 格式的原樣轉傳，其餘 503 `KB_SERVICE_UNAVAILABLE`（5.1） |
 | 2026-12-08 | RAG (b) 實作定案：Spring AI 原生 Chroma 向量庫不相容，改自寫 `VectorStore` 呼叫 Chroma v2 REST；補索引的向量庫失敗回 200 並記 ERROR；topK 接受少於 topK；補索引與即時異動的競態列為已知限制；kb-service 的 embedding 讀取逾時 20 秒；切段最小長度改為 1（5.1、第 7 節） |
