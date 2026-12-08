@@ -30,7 +30,7 @@ public interface TicketRepository extends JpaRepository<Ticket, Long>, JpaSpecif
 
     /**
      * 寫入 Jev 判斷結果（architecture.md 5.2、8.1）：以單一更新查詢只更新五個 Jev 欄位，null 照寫為 NULL（覆寫）。
-     * 不經狀態機、不寫轉移歷程；批次更新不觸發 {@code @Version} 與 {@code @PreUpdate}，因此不遞增 version、
+     * 不經狀態機、不寫轉移歷程；批次更新不觸發 {@code @Version} 與 Auditing 的 {@code @LastModifiedDate}，因此不遞增 version、
      * 不更新 updated_at。這五欄在 {@link Ticket} 上為 {@code updatable = false}，一般的實體更新不會寫入，
      * 也就不會把這裡寫入的值覆寫回舊值。
      * <p>

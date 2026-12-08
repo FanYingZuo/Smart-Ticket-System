@@ -126,7 +126,7 @@
   - JaCoCo 報告；各模組行覆蓋率 ≥ 40%，以 `mvn -q verify` 檢查門檻。
   - 門檻設定完成後，之後每個任務的驗證都改跑 `mvn -q verify`（CLAUDE.md「驗證」）。
   - 規格見 architecture.md 第 10 節。
-- [ ] JPA Auditing：
+- [x] JPA Auditing：
   - `@EnableJpaAuditing`，時間取 Asia/Taipei。
   - kb-service 的 `articles.created_at`、`updated_at` 與 ticket-service 的 `tickets.updated_at` 改由 Auditing 維護。
   - `tickets.created_at` 不變。

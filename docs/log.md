@@ -4,6 +4,30 @@
 
 ---
 
+## 2026-12-08（二）討論記錄 #41
+
+**本次完成（/dispatch）：JPA Auditing**
+- ticket-service、kb-service 各新增 `config/JpaAuditingConfig`，以 `@EnableJpaAuditing` 與自訂 `DateTimeProvider` 取 Asia/Taipei 時間，放在設定類別而非 Application 主類別，避免影響切片測試。
+- ticket-service：`DateTimeProvider` 以注入的 `Clock` 取值（`BusinessTimeZone.now(clock)` 截到微秒）。`Ticket.updatedAt` 改 `@LastModifiedDate`，移除 `@PreUpdate`；`@PrePersist` 只保留 createdAt 為 null 時的補值與 status 預設 OPEN。`createdAt` 不加 Auditing 註解，仍由建單服務指定（6.5）。
+- kb-service：`Article.createdAt` 改 `@CreatedDate`（保留 `updatable = false`），`updatedAt` 改 `@LastModifiedDate`，移除 `@PrePersist`、`@PreUpdate` 與 JVM 時區的 `now()`。kb 自行定義 Asia/Taipei 常數，未依賴 ticket-service。
+- 測試：新增 `TicketAuditingTest`（固定 Clock；insert、update、JEV 批次更新不改 updated_at 與 version）與 `ArticleAuditingTest`（測試中把 JVM 時區設為 UTC，驗證 created_at、updated_at 為 Taipei 時間；內容未變時 updated_at 不變）。`EntityTimestampZoneTest` 原本斷言 `onCreate` 會設 updatedAt，已改為斷言回呼不再設定（由 Auditing 負責）。
+- 審查後修正：`ArticleService`、`TicketRepository`、`TicketTransitionApiTest` 三處註解仍寫「@PreUpdate」，已改為 Auditing 的 `@LastModifiedDate`（僅註解）。
+- reviewer：無阻擋項目。
+- tester：`JAVA_HOME=JDK 17 mvn -q verify`，EXIT=0。ticket 1037、kb 211、notification 64、ai-assist 107，皆 0 failures、0 errors、0 skipped。JaCoCo 行覆蓋率：ticket 97.29%、kb 92.54%、notification 83.43%、ai-assist 91.99%，皆高於 0.40。
+
+**過程中的問題與處理：**
+- 第一次與第二次 verify 在 ticket-service 的 surefire 階段失敗（`NoClassDefFoundError: Ticket`，TicketAssignApiTest 類別探索）。以 `git archive HEAD` 匯出的乾淨基線同指令通過，證明問題來自工作樹。
+- 根因：`ticket-service/target/` 內有 51 個 `.class` 是 ECJ 風格的「Unresolved compilation problems」錯誤樁，時間比原始碼早，Maven 的增量編譯因此不重編它們。原始碼本身沒有問題。
+- 處理：只對對應的 39 個原始碼檔做 `touch`（僅更新 mtime，內容不變），讓 Maven 重編。之後 verify 通過，target 內的錯誤樁為 0。未刪除任何檔案、未執行 `mvn clean`。
+
+**未決事項：**
+- 錯誤樁的來源未確認（標為 UNSURE）。最可能是 IDE 的增量編譯寫入 `target/`。若 IDE 仍對 target 自動建置，可能再次發生；建議使用者確認後，於無 IDE 執行時執行 `mvn clean`（需使用者同意，因為會刪除 target 目錄）。
+- 系統預設 JDK 為 25，Lombok 1.18.34 不支援，建置須以 JDK 17 執行（`JAVA_HOME`）。
+- `.env` 仍需使用者補上 `NOTIFICATION_DB_PASSWORD`、`TICKET_SERVICE_CLIENT_SECRET`、`DASHBOARD_DB_PASSWORD`（後者在 dashboard 任務前）。
+- kb `ArticleService` 的「立即 flush」行為仍靠 `saveAndFlush`，既有 ArticleApiTest 通過。
+
+---
+
 ## 2026-12-08（二）討論記錄 #40
 
 **本次完成（/dispatch）：Swagger UI 與 JaCoCo**

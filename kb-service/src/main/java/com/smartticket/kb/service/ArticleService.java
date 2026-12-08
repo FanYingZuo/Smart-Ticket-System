@@ -68,7 +68,7 @@ public class ArticleService {
         requirePermission(ArticleAction.WRITE, caller);
         Article article = find(id);
         apply(article, title, content, category);
-        // 立即 flush 讓 @PreUpdate 在組回應之前執行，回應的 updatedAt 才是更新後的值
+        // 立即 flush 讓 @LastModifiedDate（Auditing）在組回應之前寫入，回應的 updatedAt 才是更新後的值
         Article saved = articleRepository.saveAndFlush(article);
         eventPublisher.publishEvent(ArticleIndexEvent.of(ArticleIndexEvent.Operation.UPDATE, saved));
         return saved;

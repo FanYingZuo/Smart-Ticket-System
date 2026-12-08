@@ -40,11 +40,8 @@ class EntityTimestampZoneTest {
         assertCloseToTaipeiNow(ticket.getCreatedAt());
         // 截到微秒，與 Service 取得的轉移時間一致
         assertThat(ticket.getCreatedAt().getNano() % 1_000).isZero();
-        assertCloseToTaipeiNow(ticket.getUpdatedAt());
-
-        ticket.setUpdatedAt(null);
-        ticket.onUpdate();
-        assertCloseToTaipeiNow(ticket.getUpdatedAt());
+        // updated_at 已改由 JPA Auditing 維護（見 TicketAuditingTest），回呼不再設定
+        assertThat(ticket.getUpdatedAt()).isNull();
     }
 
     @Test

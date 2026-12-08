@@ -6,6 +6,8 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.springframework.data.annotation.LastModifiedDate;
+import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -15,6 +17,7 @@ import java.util.List;
 
 @Entity
 @Table(name = "tickets")
+@EntityListeners(AuditingEntityListener.class)
 @Getter
 @Setter
 @NoArgsConstructor
@@ -99,9 +102,12 @@ public class Ticket {
 
     private Boolean resolutionBreached;
 
+    // created_at 不使用 Auditing：由建單服務指定，和 SLA 到期時間同一時間點（architecture.md 6.5）
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
+    // updated_at 由 JPA Auditing 維護（architecture.md 第 10 節），建立與更新時皆會寫入
+    @LastModifiedDate
     private LocalDateTime updatedAt;
 
     @Version
@@ -115,23 +121,17 @@ public class Ticket {
     @OrderBy("enteredAt ASC")
     private List<PauseHistory> pauseHistories = new ArrayList<>();
 
-    // 時間一律以 Asia/Taipei 當地時間取得（architecture.md 3.3），不依賴 JVM 預設時區
+    // 時間一律以 Asia/Taipei 當地時間取得（architecture.md 3.3），不依賴 JVM 預設時區。
+    // updated_at 不在此設定，改由 @LastModifiedDate（JpaAuditingConfig 的 DateTimeProvider）維護。
     @PrePersist
     protected void onCreate() {
-        LocalDateTime now = BusinessTimeZone.now();
         // 呼叫端已指定建單時間（例如依注入的 Clock 取得）時沿用，SLA 起算點才會與到期時間計算一致
         if (createdAt == null) {
             // 截到微秒，與 Service 取得的轉移時間及資料庫精度一致
-            createdAt = now.truncatedTo(ChronoUnit.MICROS);
+            createdAt = BusinessTimeZone.now().truncatedTo(ChronoUnit.MICROS);
         }
-        updatedAt = now;
         if (status == null) {
             status = TicketStatus.OPEN;
         }
-    }
-
-    @PreUpdate
-    protected void onUpdate() {
-        updatedAt = BusinessTimeZone.now();
     }
 }

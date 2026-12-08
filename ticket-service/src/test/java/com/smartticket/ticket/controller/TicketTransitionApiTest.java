@@ -72,7 +72,7 @@ class TicketTransitionApiTest {
     void success_returnsTicketDtoAndRecordsPreferredUsername() throws Exception {
         Long id = ticketIn(TicketStatus.ASSIGNED);
         // 將轉移前的 updated_at 固定在過去，比較結果不受時鐘解析度影響。
-        // 必須用 JDBC 寫入，經由 Entity 儲存會被 @PreUpdate 覆寫
+        // 必須用 JDBC 寫入，經由 Entity 儲存會被 Auditing 的 @LastModifiedDate 覆寫
         LocalDateTime previousUpdatedAt = LocalDateTime.of(2020, 1, 1, 0, 0);
         jdbcTemplate.update("UPDATE tickets SET updated_at = ? WHERE id = ?", previousUpdatedAt, id);
         assertThat(updatedAtOf(id)).isEqualTo(previousUpdatedAt);

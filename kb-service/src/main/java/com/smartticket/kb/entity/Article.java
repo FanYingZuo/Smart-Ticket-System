@@ -4,12 +4,19 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.springframework.data.annotation.CreatedDate;
+import org.springframework.data.annotation.LastModifiedDate;
+import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.time.LocalDateTime;
-import java.time.temporal.ChronoUnit;
 
+/**
+ * 知識庫文章。{@code created_at}、{@code updated_at} 由 JPA Auditing 維護（architecture.md 第 10 節），
+ * 時間來源為 {@code JpaAuditingConfig} 的 Asia/Taipei DateTimeProvider。
+ */
 @Entity
 @Table(name = "articles")
+@EntityListeners(AuditingEntityListener.class)
 @Getter
 @Setter
 @NoArgsConstructor
@@ -27,24 +34,10 @@ public class Article {
 
     private String category;
 
+    @CreatedDate
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
+    @LastModifiedDate
     private LocalDateTime updatedAt;
-
-    @PrePersist
-    protected void onCreate() {
-        createdAt = now();
-        updatedAt = createdAt;
-    }
-
-    @PreUpdate
-    protected void onUpdate() {
-        updatedAt = now();
-    }
-
-    /** 截到微秒，與資料庫保存精度一致，寫入時的回應與之後查詢的值才會相同。 */
-    private static LocalDateTime now() {
-        return LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
-    }
 }
