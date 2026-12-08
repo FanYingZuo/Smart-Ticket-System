@@ -4,6 +4,32 @@
 
 ---
 
+## 2026-12-08（二）討論記錄 #40
+
+**本次完成（/dispatch）：Swagger UI 與 JaCoCo**
+- SpringDoc 2.6.0（根 pom 版本管理）加入 ticket、kb、ai-assist；notification-service 不加。三個服務各有 OpenApiConfig（Bearer JWT，全域 SecurityRequirement），端點文件涵蓋 9.1、9.2、9.4 的全部端點（ticket 10、kb 7、ai-assist 3），`/internal/triage` 註明只限服務帳號。
+- Swagger 放行：三個服務各自的 `apiDocsFilterChain`（@Order(2)）只放行 `/v3/api-docs`、`/swagger-ui.html` 等 4 個精確路徑；業務端點仍需驗證。
+- JaCoCo 0.8.12：根 pom 的 check 綁 `verify`，report 綁 `test`，BUNDLE LINE ≥ 0.40，排除 `*Application`。
+- 問題與修正：JaCoCo 一開始沒有產生資料。原因是專案路徑含非 ASCII 字元（`里程碑1`），prepare-agent 產生的 destfile 在 forked JVM 亂碼，agent 無法寫出 exec，report 與 check 都被略過，`mvn verify` 雖 exit 0 但門檻未生效。修正：exec 檔改寫到 `${user.home}/.jacoco-exec/<模組>.exec`，並設 `append=false`。報告仍位於 `<模組>/target/site/jacoco/`。
+- tester（JDK 17，`mvn -q verify`）EXIT=0，共 1413 項全部通過（ticket 1034、kb 208、notification 64、ai-assist 107），三個 OpenApiDocsTest 各 3 項通過。
+- 各模組行覆蓋率（本次執行產生的 jacoco.xml）：ticket 97.2%（covered 1651 / missed 47）、kb 92.6%（946 / 76）、notification 83.4%（297 / 59）、ai-assist 92.0%（873 / 76）。全部高於 0.40。
+- reviewer 無阻擋項目。
+
+**審查建議，本次保留（非阻擋，m3 前處理）：**
+- JaCoCo exec 檔固定在 `user.home` 下，不隨 `mvn clean` 清除。風險：若某模組某次建置沒有執行測試（例如 `-DskipTests`），report 與 check 可能讀到舊 exec 而產生假通過。本次的覆蓋率數字都來自本次執行，因此這次沒有受影響。
+- 另外，`user.home` 若含非 ASCII 字元，此做法同樣失效。
+- 建議 m3 前：verify 前清除該 exec，或在 check 前確認 exec 存在。
+- OpenApiDocsTest 的 Swagger UI 斷言為 200 或 302，偏鬆；日後可改為斷言 302 的 Location。
+- 負面測試（近似路徑如 `/v3/api-docs-x` 回 401）未補，建議日後補上以證明 matcher 精確。
+- `/v3/api-docs.yaml` 目前不在放行範圍，會回 401。規格只寫 `/v3/api-docs`，此處保留，若需要 yaml 格式的文件請決定是否放行。
+
+**未決事項：**
+- Swagger UI 的實際渲染與 Try it out 行為未在瀏覽器中驗證（progress.md 的【人工】項目「Swagger UI 截圖」）。
+- `.env` 仍需使用者補上 `NOTIFICATION_DB_PASSWORD`、`TICKET_SERVICE_CLIENT_SECRET`、`DASHBOARD_DB_PASSWORD`（後者在 dashboard 任務前）。
+- 此後所有任務的驗證改跑 `mvn -q verify`（CLAUDE.md 已載明）。
+
+---
+
 ## 2026-12-08（二）討論記錄 #39
 
 **本次完成（/dispatch）：Chroma RAG (c) 問答（ai-assist-service）**

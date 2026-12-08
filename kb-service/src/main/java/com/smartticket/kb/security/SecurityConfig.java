@@ -42,6 +42,10 @@ public class SecurityConfig {
 
     private static final Duration JWKS_TIMEOUT = Duration.ofSeconds(5);
 
+    /** Swagger UI 與 OpenAPI 文件的路徑（architecture.md 10），只放行這些路徑。 */
+    private static final String[] API_DOC_PATTERNS = {
+            "/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**"};
+
     /** 健康檢查不需要 Token。獨立一條不做 Token 驗證的鏈，即使帶了無效 Token 或 Keycloak 停止也不受影響。 */
     @Bean
     @Order(1)
@@ -56,8 +60,25 @@ public class SecurityConfig {
                 .build();
     }
 
+    /**
+     * API 文件（architecture.md 10）不需要 Token。獨立一條只對文件路徑生效的鏈，不做 Token 驗證；
+     * 其他路徑仍由下方的 API 過濾鏈要求驗證，本鏈不改變它們的規則。
+     */
     @Bean
     @Order(2)
+    SecurityFilterChain apiDocsFilterChain(HttpSecurity http) throws Exception {
+        return http
+                .securityMatcher(API_DOC_PATTERNS)
+                .authorizeHttpRequests(authorize -> authorize.anyRequest().permitAll())
+                .csrf(AbstractHttpConfigurer::disable)
+                .requestCache(AbstractHttpConfigurer::disable)
+                .logout(AbstractHttpConfigurer::disable)
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .build();
+    }
+
+    @Bean
+    @Order(3)
     SecurityFilterChain apiFilterChain(HttpSecurity http, ObjectMapper objectMapper) throws Exception {
         UnauthorizedEntryPoint entryPoint = new UnauthorizedEntryPoint(objectMapper);
         return http

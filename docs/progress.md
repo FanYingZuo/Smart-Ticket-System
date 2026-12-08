@@ -121,7 +121,7 @@
   - 錯誤碼 `KB_SERVICE_UNAVAILABLE`、`AI_UNAVAILABLE`。
   - compose：ai-assist-service 傳入 `KB_SERVICE_URL=http://kb-service:8080`。
   - 規格見 architecture.md 5.1「RAG 問答」、9.4。
-- [ ] Swagger UI 與 JaCoCo：
+- [x] Swagger UI 與 JaCoCo：
   - SpringDoc 2.6.x：ticket、kb、ai-assist 三個服務，Swagger UI 不需 Token，Bearer scheme，主要端點有說明、範例與錯誤碼。
   - JaCoCo 報告；各模組行覆蓋率 ≥ 40%，以 `mvn -q verify` 檢查門檻。
   - 門檻設定完成後，之後每個任務的驗證都改跑 `mvn -q verify`（CLAUDE.md「驗證」）。

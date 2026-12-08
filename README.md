@@ -315,6 +315,24 @@ Token 有效期限很短（Keycloak 預設 5 分鐘），過期後重新取得�
 
 先在 `.env` 補上三個 `KEYCLOAK_TEST_*_PASSWORD` 與四個第三方登入變數（`GITHUB_*`、`GOOGLE_*`），再執行 `docker compose up -d --build`。Keycloak 容器重建後，`smart-ticket` realm 尚不存在就會自動匯入。
 
+## API 文件與測試覆蓋率
+
+**Swagger UI：**
+
+| 服務 | Swagger UI | OpenAPI 文件 |
+|---|---|---|
+| ticket-service | http://localhost:8081/swagger-ui.html | http://localhost:8081/v3/api-docs |
+| kb-service | http://localhost:8082/swagger-ui.html | http://localhost:8082/v3/api-docs |
+| ai-assist-service | http://localhost:8084/swagger-ui.html | http://localhost:8084/v3/api-docs |
+
+- Swagger UI 與 `/v3/api-docs` 不需要 Token。業務 API 仍需要 Token：在 Swagger UI 右上角 Authorize 貼上 Keycloak 的 access token（`Bearer` scheme）後再呼叫。
+- `/internal/**`（ai-assist-service 的 `/internal/triage`）只限服務帳號，一般使用者的 Token 會被拒絕。
+
+**JaCoCo 覆蓋率：**
+
+- `mvn -q test` 會在各模組產生報告，位置為 `<模組>/target/site/jacoco/index.html`。
+- `mvn -q verify` 會檢查每個模組的行覆蓋率門檻（40%），未達標則建置失敗。只排除 `*Application` 啟動類別。
+
 ## 日誌
 
 適用於 ticket-service、kb-service、notification-service 與 ai-assist-service（notification-service 沒有業務 HTTP API，request id 來自消費的事件，見「異步通知」）。log 除了輸出到 console（`docker compose logs`），也寫成檔案並保存在 Docker Volume，容器重建後仍保留。

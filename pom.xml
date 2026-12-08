@@ -20,6 +20,9 @@
     <properties>
         <java.version>17</java.version>
         <spring-ai.version>1.0.0</spring-ai.version>
+        <!-- API 文件，對應 Spring Boot 3.3（architecture.md 10） -->
+        <springdoc.version>2.6.0</springdoc.version>
+        <jacoco.version>0.8.12</jacoco.version>
     </properties>
 
     <dependencyManagement>
@@ -31,6 +34,11 @@
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
+            <dependency>
+                <groupId>org.springdoc</groupId>
+                <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+                <version>${springdoc.version}</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
@@ -40,4 +48,68 @@
         <module>notification-service</module>
         <module>ai-assist-service</module>
     </modules>
+
+    <build>
+        <plugins>
+            <plugin>
+                <!--
+                    覆蓋率（architecture.md 10）：各模組在 mvn test 時產生 target/site/jacoco/index.html；
+                    mvn verify 時以 jacoco:check 逐模組（BUNDLE）檢查行覆蓋率門檻。
+                    只排除 *Application 啟動類別。
+                -->
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>${jacoco.version}</version>
+                <configuration>
+                    <!--
+                        execution data 固定寫到 user.home（ASCII），不放在 target/：
+                        專案路徑含非 ASCII 字元（如 里程碑1）時，forked JVM 收到的 -javaagent destfile 會被亂碼化，
+                        agent 因而不寫出 jacoco.exec（實測）。append=false 避免跨次執行累積舊資料。
+                    -->
+                    <destFile>${user.home}/.jacoco-exec/${project.artifactId}.exec</destFile>
+                    <dataFile>${user.home}/.jacoco-exec/${project.artifactId}.exec</dataFile>
+                    <append>false</append>
+                    <excludes>
+                        <exclude>**/*Application.class</exclude>
+                    </excludes>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>check</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>check</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <rule>
+                                    <element>BUNDLE</element>
+                                    <limits>
+                                        <limit>
+                                            <counter>LINE</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>0.40</minimum>
+                                        </limit>
+                                    </limits>
+                                </rule>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
 </project>
