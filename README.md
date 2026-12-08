@@ -9,6 +9,7 @@
 | ticket-service | 工單生命週期、狀態機、SLA 計時 | 8081 |
 | kb-service | 知識庫文章管理 | 8082 |
 | notification-service | 消費工單狀態轉移事件，寫入通知歷程（見「異步通知」） | 8083 |
+| ai-assist-service | AI 工單分類、對話式轉派（沒有資料庫） | 8084 |
 | MySQL 8.0 | 關聯式資料庫（ticket_db、kb_db、keycloak_db、notification_db） | 3306 |
 | RabbitMQ 4.4 | 訊息佇列（含管理介面） | 5672（AMQP）、15672（管理介面） |
 | Chroma 1.5 | 向量資料庫（知識庫向量索引） | 8000 |
@@ -46,6 +47,17 @@
    - 密碼請只用英數字；含單引號或反斜線會破壞資料庫初始化 SQL。
    - 這些密碼只在第一次初始化時套用（MySQL 帳號、RabbitMQ 使用者、Keycloak 管理員與測試帳號）；之後修改 `.env` 不會改到既有密碼。
 
+   以下變數選填，只有 AI 功能使用，沒填也能啟動：
+
+   | 變數 | 用途 |
+   |---|---|
+   | `OPENAI_API_KEY` | ai-assist-service 呼叫 OpenAI 的金鑰。不要寫進其他檔案或 commit |
+   | `OPENAI_CHAT_MODEL` | chat 模型名稱，預設 `gpt-4o-mini` |
+
+   - 未設定或設為空字串時，ai-assist-service 以不具意義的佔位金鑰啟動，健康檢查正常；AI 功能在呼叫時才失敗：分類與對話式操作回 503 `AI_UNAVAILABLE`，建單照常成功並採用請求的值。
+   - 這種情況下服務仍會向 OpenAI 發出請求（含工單內容或使用者訊息），由對方以金鑰無效拒絕。
+   - 修改後執行 `docker compose up -d` 才會生效。
+
 3. 啟動所有服務：
 
    ```bash
@@ -57,6 +69,7 @@
 - ticket-service 健康檢查：http://localhost:8081/actuator/health
 - kb-service 健康檢查：http://localhost:8082/actuator/health
 - notification-service 健康檢查：http://localhost:8083/actuator/health
+- ai-assist-service 健康檢查：http://localhost:8084/actuator/health
 - RabbitMQ 管理介面：http://localhost:15672（帳號 `app`，密碼見 `.env` 的 `RABBITMQ_PASSWORD`）
 - Keycloak 管理主控台：http://localhost:8080/admin（帳號 `admin`，密碼見 `.env` 的 `KEYCLOAK_ADMIN_PASSWORD`）
 - Chroma 心跳檢查：http://localhost:8000/api/v2/heartbeat
@@ -105,11 +118,11 @@ docker compose up -d
 
 ## 身分驗證
 
-ticket-service 與 kb-service 以 OAuth2 Resource Server 驗證 Keycloak 發出的 JWT（簽章、issuer、有效期限），不使用 session，也不自行發 Token。只接受 access token（Token 內容的 `typ` 須為 `Bearer`），ID Token 會回 401。
+ticket-service、kb-service 與 ai-assist-service 以 OAuth2 Resource Server 驗證 Keycloak 發出的 JWT（簽章、issuer、有效期限），不使用 session，也不自行發 Token。只接受 access token（Token 內容的 `typ` 須為 `Bearer`），ID Token 會回 401。
 
 - 除 `/actuator/health` 外，所有請求都要帶 `Authorization: Bearer <access token>`；沒帶或無效回 401（`{"code":"UNAUTHORIZED","message":...}`）。
 - ticket-service 以 Token 的 `preferred_username` 作為操作者，缺少此值的 Token 視為無效。
-- ticket-service 的狀態轉移 API 依角色與工單關係檢查權限（見下方「角色權限」）。kb-service 目前沒有業務 API。
+- ticket-service 的狀態轉移 API 依角色與工單關係檢查權限（見下方「角色權限」）。kb-service 的知識庫文章 API（`/api/articles`）依角色檢查權限：查詢三種業務角色皆可，新增與修改限 `ENGINEER`、`ADMIN`，刪除限 `ADMIN`。
 - ai-assist-service 的 `POST /api/assistant/chat` 須帶一個業務角色，沒有或兩個以上都回 403；`/internal/**` 只接受 `SERVICE` 角色。
 - 服務啟動與健康檢查不需要 Keycloak。驗證金鑰在第一次收到 Token 時才向 Keycloak 取得；取不到時帶 Token 的請求回 500，並寫一筆 `ERROR` 紀錄。
 - 含分號、編碼換行等可疑字元的網址會被 Spring Security 以 400 拒絕。
@@ -172,13 +185,14 @@ Keycloak 的 8080 埠只綁定 `127.0.0.1`，只有本機能連（開發模式�
 - 成功時工單的 `category`、`priority`、`suggestedTeam` 採用 AI 結果；失敗時採用建單請求的 `priority`、`category`，建單照常成功。
 - 失敗時 ticket-service 記一行 log，只有失敗類型：取不到 Token 或回 401／403 屬設定錯誤，記 `ERROR`；其他記 `WARN`。
 - 最壞情況下建單多等約 13 秒（取 Token 3 秒加分類 10 秒）。
-- **ai-assist-service 尚未納入 docker-compose**：在此之前，compose 環境建單一律採用請求的值，並記 `WARN`（client 尚未設定好時則是 `ERROR`）。
+- compose 環境中 ticket-service 呼叫 `http://ai-assist-service:8080`。沒有設定 `OPENAI_API_KEY`、ai-assist-service 停止或模型呼叫失敗時，建單採用請求的值並記 `WARN`（client 尚未設定好時則是 `ERROR`）。
+- ai-assist-service 呼叫模型不重試；HTTP 連線逾時 5 秒、讀取逾時 20 秒，整體逾時分類 8 秒、對話 20 秒。
 
 | 環境變數 | 必填 | 預設值 | 說明 |
 |---|---|---|---|
 | `TICKET_SERVICE_CLIENT_SECRET` | 是（compose 缺值時無法啟動） | 無 | client `ticket-service` 的 secret；Keycloak 匯入 realm 與 ticket-service 使用同一個值 |
 | `KEYCLOAK_TOKEN_URI` | 否 | `http://localhost:8080/realms/smart-ticket/protocol/openid-connect/token` | ticket-service 取 Token 的位址；compose 已固定傳入容器網路位址，不需寫進 `.env` |
-| `AI_ASSIST_URL` | 否 | `http://localhost:8084` | ai-assist-service 位址，供本機直接執行時使用；docker-compose 目前尚未傳入此變數 |
+| `AI_ASSIST_URL` | 否 | `http://localhost:8084` | ai-assist-service 位址；compose 已固定傳入 `http://ai-assist-service:8080`，不需寫進 `.env` |
 
 #### 既有 realm 手動新增 `ticket-service`
 
@@ -302,7 +316,7 @@ Token 有效期限很短（Keycloak 預設 5 分鐘），過期後重新取得�
 
 ## 日誌
 
-適用於 ticket-service、kb-service 與 notification-service（notification-service 沒有業務 HTTP API，request id 來自消費的事件，見「異步通知」）。log 除了輸出到 console（`docker compose logs`），也寫成檔案並保存在 Docker Volume，容器重建後仍保留。
+適用於 ticket-service、kb-service、notification-service 與 ai-assist-service（notification-service 沒有業務 HTTP API，request id 來自消費的事件，見「異步通知」）。log 除了輸出到 console（`docker compose logs`），也寫成檔案並保存在 Docker Volume，容器重建後仍保留。
 
 ### 用 request id 查詢
 
@@ -312,7 +326,7 @@ Token 有效期限很短（Keycloak 預設 5 分鐘），過期後重新取得�
 powershell -ExecutionPolicy Bypass -File .\scripts\find-log.ps1 <request id>
 ```
 
-- 同時搜尋三個服務的一般層與重要層（含已輪替的舊檔），列出完整紀錄與堆疊，並標示服務、層級與檔名。重要紀錄兩層各有一份，會列出兩次。
+- 同時搜尋四個服務的一般層與重要層（含已輪替的舊檔），列出完整紀錄與堆疊，並標示服務、層級與檔名。重要紀錄兩層各有一份，會列出兩次。
 - request id 須完全相同（區分大小寫；查 `abc` 不會列出 `abc-1`）。
 - 服務容器停止時也能查詢。腳本會用服務的映像檔啟動唯讀、不連網路、用完即移除的臨時容器讀取 Volume，所以需要 Docker 正在執行，且映像檔仍存在（`docker compose build` 可重建）。
 - 結束代碼：`0` 找到紀錄；`1` 全部讀取成功但查無紀錄；`2` 參數錯誤，或 Docker 未啟動、Volume／檔案讀取失敗等，此時結果不完整，不能當作查無紀錄。
@@ -329,7 +343,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\find-log.ps1 <request id>
 - 每天輪替一次，單一檔案寫滿時也會輪替（單檔大小為上限的十分之一，最多 10 MB）。舊檔名稱如 `general.2026-12-01.0.log`。
 - 超過保留天數，或總大小（含使用中的檔案）超過上限時，刪除最舊的檔案。服務啟動時、每次輪替時與之後每小時各清理一次。已刪除的紀錄查不到。
 - 使用中的檔案如果超過保留天數都沒有新紀錄，服務啟動時或每小時檢查時會清空重開。
-- 每個服務固定寫在 log 根目錄下以服務名為名的子目錄（`ticket-service/`、`kb-service/`、`notification-service/`），共用根目錄也不會寫到或清掉彼此的檔案。
+- 每個服務固定寫在 log 根目錄下以服務名為名的子目錄（`ticket-service/`、`kb-service/`、`notification-service/`、`ai-assist-service/`），共用根目錄也不會寫到或清掉彼此的檔案。
 
 ### 設定
 
@@ -341,9 +355,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\find-log.ps1 <request id>
 
 - `LOG_DIR` 請使用專門放本系統 log 的目錄：服務會刪除各服務子目錄內過期或超量的 `general*.log`、`important*.log`，不要在裡面放其他需要保留的檔案。
 - 測試時服務的 log 固定寫到各模組的 `target/test-logs` 底下，不受 `LOG_DIR` 影響（由 `src/test/resources/config/application.properties` 指定）；清理規則的測試另用 JUnit 建立的獨立暫存目錄。測試不會寫入或清理上述預設目錄。
-- Docker Compose：兩個大小設定同時套用到三個服務（上限仍各自計算），可寫在 `.env` 或啟動前設定在 shell，修改後執行 `docker compose up -d` 才會生效。
+- Docker Compose：兩個大小設定同時套用到四個服務（上限仍各自計算），可寫在 `.env` 或啟動前設定在 shell，修改後執行 `docker compose up -d` 才會生效。
 - 保留天數固定，沒有設定項。大小設定格式錯誤或小於 `10KB` 時，服務會啟動失敗。
-- 三個 Volume 的名稱固定為 `smart-ticket-ticket-logs`、`smart-ticket-kb-logs`、`smart-ticket-notification-logs`。
+- 四個 Volume 的名稱固定為 `smart-ticket-ticket-logs`、`smart-ticket-kb-logs`、`smart-ticket-notification-logs`、`smart-ticket-ai-assist-logs`。
 
 ### 已知限制
 
@@ -385,6 +399,10 @@ docker compose down -v
 │   ├── Dockerfile
 │   ├── pom.xml
 │   └── src/
+├── ai-assist-service/       # AI 輔助服務（工單分類、對話式轉派）
+│   ├── Dockerfile
+│   ├── pom.xml
+│   └── src/
 └── docs/                    # 規格文件（architecture.md 等）
 ```
 
@@ -396,6 +414,7 @@ docker compose down -v
 - Spring Security OAuth2 Resource Server（驗證 Keycloak 的 JWT）
 - Spring Security OAuth2 Client（ticket-service 以 Client Credentials 取得服務身分 Token）
 - Spring AMQP（RabbitMQ 事件發布與消費、重試與死信佇列）
+- Spring AI 1.0（OpenAI，ai-assist-service）
 - Docker + Docker Compose（multi-stage build）
 - Lombok
 

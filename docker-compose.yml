@@ -39,6 +39,8 @@ services:
       # 建單時呼叫 AI 分類用的 Client Credentials（architecture.md 4.1）。取不到 Token 時建單照常成功。
       KEYCLOAK_TOKEN_URI: http://keycloak:8080/realms/smart-ticket/protocol/openid-connect/token
       TICKET_SERVICE_CLIENT_SECRET: "${TICKET_SERVICE_CLIENT_SECRET:?請在 .env 設定 TICKET_SERVICE_CLIENT_SECRET，不可為空}"
+      # AI 分類服務位址。刻意不 depends_on ai-assist-service：分類失敗時建單照常成功。
+      AI_ASSIST_URL: http://ai-assist-service:8080
       SPRING_DATASOURCE_USERNAME: app
       SPRING_DATASOURCE_PASSWORD: "${DB_APP_PASSWORD:?請在 .env 設定 DB_APP_PASSWORD，不可為空}"
       # 建單或狀態轉移提交後發布事件到 RabbitMQ（狀態轉移事件、「工單已建立」事件），並消費「Jev 判斷結果」。
@@ -115,6 +117,34 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  ai-assist-service:
+    image: smart-ticket/ai-assist-service:local
+    build:
+      context: .
+      dockerfile: ai-assist-service/Dockerfile
+    ports:
+      - "8084:8080"
+    # 啟動不需要資料庫、RabbitMQ 與 Keycloak，因此沒有 depends_on
+    environment:
+      AI_ASSIST_PORT: "8080"
+      KEYCLOAK_ISSUER_URI: http://localhost:8080/realms/smart-ticket
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/smart-ticket/protocol/openid-connect/certs
+      TICKET_SERVICE_URL: http://ticket-service:8080
+      # 選填：未設定時傳入空字串，服務改用佔位金鑰與預設模型照常啟動，AI 呼叫時才失敗
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      OPENAI_CHAT_MODEL: "${OPENAI_CHAT_MODEL:-}"
+      LOG_DIR: /var/log/smart-ticket
+      LOG_GENERAL_MAX_SIZE: "${LOG_GENERAL_MAX_SIZE:-500MB}"
+      LOG_IMPORTANT_MAX_SIZE: "${LOG_IMPORTANT_MAX_SIZE:-200MB}"
+    volumes:
+      - ai-assist-logs:/var/log/smart-ticket
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
       interval: 30s
@@ -220,3 +250,5 @@ volumes:
     name: smart-ticket-kb-logs
   notification-logs:
     name: smart-ticket-notification-logs
+  ai-assist-logs:
+    name: smart-ticket-ai-assist-logs

@@ -1,9 +1,9 @@
 package com.smartticket.aiassist.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartticket.aiassist.web.ErrorLogAttributes;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.AuthenticationException;
@@ -19,8 +19,8 @@ import java.util.Map;
  * 未帶 Token 或 Token 無效時回 401（architecture.md 9.3）。
  * 回應與錯誤紀錄只用本系統自己定義的訊息：框架例外原文可能夾帶 Token 內容，兩者都不寫入。
  * 不使用框架預設的 entry point，因為它會把例外原文放進 {@code WWW-Authenticate} header。
+ * 這裡不寫 log，由 {@code ErrorLogValve} 統一寫一行（architecture.md 4.2）。
  */
-@Slf4j
 class UnauthorizedEntryPoint implements AuthenticationEntryPoint {
 
     private static final String CODE = "UNAUTHORIZED";
@@ -38,7 +38,7 @@ class UnauthorizedEntryPoint implements AuthenticationEntryPoint {
                          AuthenticationException authException) throws IOException {
         boolean invalidToken = authException instanceof OAuth2AuthenticationException;
         String message = invalidToken ? INVALID_TOKEN : MISSING_TOKEN;
-        log.warn("{} {} -> 401 {}：{}", request.getMethod(), request.getRequestURI(), CODE, message);
+        ErrorLogAttributes.describe(request, HttpServletResponse.SC_UNAUTHORIZED, CODE, message);
 
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setHeader(HttpHeaders.WWW_AUTHENTICATE,

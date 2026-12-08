@@ -258,6 +258,7 @@
 
 **模型與已實作的部分（2026-12-03 實作，2026-12-07 補記）：**
 - 模型供應商為 OpenAI，金鑰只走環境變數 `OPENAI_API_KEY`。chat 模型預設 `gpt-4o-mini`（可由 `OPENAI_CHAT_MODEL` 調整），temperature 0。
+- 模型呼叫不重試，`spring.ai.retry.max-attempts` 設為 1；HTTP 連線逾時 5 秒、讀取逾時 20 秒。分類與對話的整體逾時不變。2026-12-08 定案，在「ai-assist-service 容器化與日誌」任務實作。
 - `TicketTriage` 的欄位說明改用 Jackson 的 `@JsonClassDescription`、`@JsonPropertyDescription`。原因：Spring 的 `@Description` 不能用在 record 欄位；Spring AI 產生 JSON Schema 時認得 Jackson 的註解，效果相同。
 - 分類結果的檢查：
   - priority 須為 P1–P3。
@@ -1065,3 +1066,4 @@ ticket_sla_views                          -- CQRS 讀取模型，每張工單一
 | 2026-12-04 | 定案 Jev 兩種訊息帶 `eventId` 並列出完整欄位，定案兩個消費佇列與死信佇列名稱（沿用 notification-service 的命名）（5.2） |
 | 2026-12-07 | 梳理里程碑二、三的完整規格。定案內容：<br>• AI 分類接入建單：交易外同步呼叫，失敗退回請求的值。<br>• 服務間驗證：Client Credentials（client `ticket-service`、角色 `SERVICE`），代使用者的呼叫轉傳 Token。<br>• RAG (b)(c)(d) 的索引、搜尋、補索引、問答與已結案工單收錄。<br>• Jev (b)(c) 先依概念格式實作。<br>• dashboard-service：讀取模型、事件快照與版本、兩個 API。<br>• 工單查詢 API、7 天自動結案、SpringDoc、JaCoCo、JPA Auditing、ai-assist-service 容器化與日誌。<br>補記已實作的轉派 API、AI 端點、錯誤碼與 notification_db。新增 2.1 連接埠表、6.5、8.3～8.5、9.4～9.6 與第 10 節；修訂紀錄由第 10 節改為第 11 節。<br>審查後追加定案：<br>• 分類新增 `OTHER`（走預設組別）。<br>• chat 改為須帶一個業務角色。<br>• Jev (c) 判斷與回答都用全部 Top-K。<br>• kb-service 啟動不依賴 Chroma（延後初始化）。<br>• 取 Token 逾時 3 秒。<br>• NULL 排序改用可攜寫法。<br>• 查詢 API 的檢查順序與排序方向。<br>• `suggestedTeam` 只供顯示。<br>（第 1～4、4.1、4.2、5.1、5.2、5.4、6.3～6.5、第 7～11 節） |
 | 2026-12-07 | 定案取 Token 的位址由 `KEYCLOAK_TOKEN_URI` 設定（4.1）；分類回應的 category 缺少、空白或超過 255 字時，整筆視為分類失敗（5.1） |
+| 2026-12-08 | 定案 ai-assist-service 的模型呼叫不重試，HTTP 連線逾時 5 秒、讀取逾時 20 秒（5.1） |

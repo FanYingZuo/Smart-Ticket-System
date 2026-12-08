@@ -4,6 +4,33 @@
 
 ---
 
+## 2026-12-08（二）討論記錄 #37
+
+**本次完成（/dispatch）：ai-assist-service 容器化與日誌**
+- 新增 ai-assist-service 的 multi-stage Dockerfile（最終映像檔只含 jre 與 jar，不含 Maven）；compose 內容器 8080、主機 8084，healthcheck 用 `/actuator/health`，log Volume `smart-ticket-ai-assist-logs`；ticket-service 傳入 `AI_ASSIST_URL=http://ai-assist-service:8080`
+- 錯誤 log 與分層保存比照 ticket-service（一般 30 天 / 500 MB，重要 180 天 / 200 MB）；`scripts/find-log.ps1` 與 README 納入 ai-assist
+- `OPENAI_API_KEY` 未設定時服務仍可啟動：預設為佔位字串 `not-configured`，模型呼叫時才失敗
+- 模型呼叫不重試（`spring.ai.retry.max-attempts: 1`），HTTP 連線逾時 5 秒、讀取逾時 20 秒（architecture.md 5.1，2026-12-08 定案，本次一併 commit）
+- 修正 `ModelFailureLogTest`：等待條件改為等到 ERROR 行出現。失敗原因是測試時序問題，程式的 log 行為符合規格，未改程式
+- tester（JDK 17，`mvn -q test`）通過：ticket-service 1031、kb-service 138、notification-service 64、ai-assist-service 90 項，共 1323 項，BUILD 成功
+- reviewer 無阻擋項目
+
+**環境注意：** 本機預設 `java` 是 JDK 25，直接跑 `mvn test` 會出現大量 Mockito 錯誤（`Cannot mock this class`）。專案目標是 Java 17，需設定 `JAVA_HOME` 指向 JDK 17 再跑測試。
+
+**審查建議，本次保留（非阻擋）：**
+- `application.yml` 把 `org.springframework.ai.openai` 的 log 設為 off，會連同其 ERROR 一起關閉。模型失敗的可查資訊目前由 TicketTriageService 的 WARN 與 ModelCallDiagnostics 的狀態碼與例外類別提供。保留這個取捨
+- 容器以 root 執行，與 ticket-service 相同，日後三個服務一起調整
+- Dockerfile 的 `dependency:go-offline || true` 會吞掉相依解析失敗，與 ticket-service 相同寫法，保留
+- `ModelFailureLogTest`、`LogFileTest` 用 Thread.sleep 與計時等待，有 flaky 風險，日後留意
+- `KB_SERVICE_URL`（9.4）尚未設定，RAG 任務落地時須在 compose 補上
+
+**未決事項：**
+- 未做 `docker build`、`docker compose config` 完整插值與 healthcheck 實測（`.env` 缺必填變數，屬預期）
+- **使用者須手動處理**：`.env` 補上 `NOTIFICATION_DB_PASSWORD`、`TICKET_SERVICE_CLIENT_SECRET`、`DASHBOARD_DB_PASSWORD`（後者在 dashboard 任務前）；既有 Keycloak 與 MySQL 的手動步驟依 progress.md 的【人工】項目
+- 本次 commit 包含 architecture.md 5.1 的兩行（模型不重試、逾時）與修訂紀錄，授權來源為前一輪使用者在對話中的決定
+
+---
+
 ## 2026-12-07（一）討論記錄 #36
 
 **本次完成（/dispatch）：AI 分類接入建單與服務間驗證（Client Credentials）**

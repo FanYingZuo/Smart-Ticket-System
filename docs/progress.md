@@ -93,7 +93,7 @@
   - 驗收以假伺服器測試為準。ai-assist-service 要到下一個任務才進 compose，在那之前 compose 環境中的建單一律退回請求的值並記 WARN，屬預期行為。
   - 規格見 architecture.md 4.1「服務帳號與服務間呼叫」、5.1「工單分類接入建單」「模型與已實作的部分」、8.1「分類欄位說明」。
 - [ ] 【人工】既有 Keycloak 的手動步驟（依 README）：在管理主控台新增 client `ticket-service`、角色 `SERVICE`，並把角色指派給服務帳號。在上一個任務完成後做。
-- [ ] ai-assist-service 容器化與日誌：
+- [x] ai-assist-service 容器化與日誌：
   - Dockerfile。
   - compose 服務：
     - 容器內 8080（傳入 `AI_ASSIST_PORT=8080`），對應主機 8084。

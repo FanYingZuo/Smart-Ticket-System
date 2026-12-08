@@ -1,5 +1,7 @@
 package com.smartticket.aiassist.assistant;
 
+import com.smartticket.aiassist.config.ModelCallDiagnostics;
+import com.smartticket.aiassist.config.ModelCallException;
 import com.smartticket.aiassist.triage.TriageProperties;
 import com.smartticket.aiassist.web.ApiException;
 import com.smartticket.aiassist.web.RequestIdValve;
@@ -63,12 +65,12 @@ public class AssistantService {
                 MDC.put(RequestIdValve.MDC_KEY, requestId);
             }
             try {
-                return chatClient.prompt()
+                return ModelCallDiagnostics.call(() -> chatClient.prompt()
                         .system(SYSTEM_PROMPT.formatted(String.join("、", triageProperties.teams())))
                         .user(message)
                         .tools(tool)
                         .call()
-                        .content();
+                        .content());
             } finally {
                 MDC.remove(RequestIdValve.MDC_KEY);
             }
@@ -82,7 +84,9 @@ public class AssistantService {
             future.cancel(true);
             failure = "TIMEOUT";
         } catch (ExecutionException e) {
-            failure = e.getCause().getClass().getSimpleName();
+            failure = "CALL_ERROR, " + (e.getCause() instanceof ModelCallException modelError
+                    ? modelError.detail()
+                    : "exception=" + e.getCause().getClass().getSimpleName());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             failure = "INTERRUPTED";
@@ -91,14 +95,15 @@ public class AssistantService {
         // 轉派已嘗試時，不論模型後續成敗都要回報實際結果
         AssignResult action = tool.close();
         if (failure != null) {
-            log.warn("AI 對話呼叫失敗：{}", failure);
+            log.warn("AI 對話呼叫失敗：reason={}", failure);
         }
         if (action != null) {
             return new ChatReply(action.message(), action);
         }
         if (failure != null || content == null || content.isBlank()) {
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "AI_UNAVAILABLE",
-                    "AI 服務暫時無法使用，未執行任何操作");
+            String reply = "AI 服務暫時無法使用，未執行任何操作";
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "AI_UNAVAILABLE", reply,
+                    reply + "（失敗類型 " + (failure == null ? "EMPTY_RESPONSE" : failure) + "）");
         }
         // 模型可能在沒呼叫函式時宣稱已完成，由程式標明實際上沒有執行
         return new ChatReply(NO_ACTION_PREFIX + content, null);

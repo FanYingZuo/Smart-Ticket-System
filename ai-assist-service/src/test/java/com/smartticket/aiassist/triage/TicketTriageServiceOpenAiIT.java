@@ -10,7 +10,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 /**
  * 選用的真實 OpenAI 整合測試：僅在環境變數 OPENAI_API_KEY 存在時執行，否則跳過。
  * 命名為 *IT，surefire 預設不會掃到；需以 -Dtest=TicketTriageServiceOpenAiIT 明確指定。
- * 金鑰只來自環境變數（application.yml 的 ${OPENAI_API_KEY:}），本檔不含也不輸出金鑰。
+ * 金鑰只來自環境變數（application.yml 的 ${OPENAI_API_KEY:not-configured}），本檔不含也不輸出金鑰。
  * 因為是真實模型，只斷言格式與白名單，不斷言精確分類。
  */
 @EnabledIfEnvironmentVariable(named = "OPENAI_API_KEY", matches = ".+")

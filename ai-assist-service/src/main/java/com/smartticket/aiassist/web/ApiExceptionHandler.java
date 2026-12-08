@@ -1,7 +1,6 @@
 package com.smartticket.aiassist.web;
 
 import jakarta.servlet.http.HttpServletRequest;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -13,14 +12,16 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** 將例外轉為 9.3 的錯誤格式並記一行 log；不寫使用者輸入值與框架例外原文（architecture.md 4.2）。 */
-@Slf4j
+/**
+ * 將例外轉為 9.3 的錯誤格式。這裡不寫 log，只交代錯誤碼與原因，
+ * 由 {@link ErrorLogValve} 統一寫一行（architecture.md 4.2）。
+ */
 @RestControllerAdvice
 public class ApiExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ErrorResponse> handleApi(ApiException ex, HttpServletRequest request) {
-        return respond(request, ex.status(), ex.code(), ex.getMessage(), null);
+        return respond(request, ex.status(), ex.code(), ex.getMessage(), null, ex.logReason());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -28,23 +29,21 @@ public class ApiExceptionHandler {
         Map<String, String> fieldErrors = new LinkedHashMap<>();
         ex.getBindingResult().getFieldErrors().forEach(error ->
                 fieldErrors.put(error.getField(), String.valueOf(error.getDefaultMessage())));
-        return respond(request, HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "請求內容驗證失敗", fieldErrors);
+        // 驗證訊息由本系統的 DTO 定義，可寫入 log；使用者填的值不寫
+        return respond(request, HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "請求內容驗證失敗", fieldErrors,
+                "請求內容驗證失敗：" + ErrorReasons.invalidFields(ex.getBindingResult(), true));
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ResponseEntity<ErrorResponse> handleUnreadableBody(HttpServletRequest request) {
-        return respond(request, HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "請求內容缺漏或不是合法的 JSON", null);
+        String message = "請求內容缺漏或不是合法的 JSON";
+        return respond(request, HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", message, null, message);
     }
 
+    /** @param logReason 錯誤紀錄的原因，只能是本系統定義的訊息，不含使用者輸入值 */
     private static ResponseEntity<ErrorResponse> respond(HttpServletRequest request, HttpStatus status,
-            String code, String message, Map<String, String> fieldErrors) {
-        String line = "{} {} -> {} {}：{}";
-        Object[] args = {request.getMethod(), request.getRequestURI(), status.value(), code, message};
-        if (status.is5xxServerError()) {
-            log.error(line, args);
-        } else {
-            log.warn(line, args);
-        }
+            String code, String message, Map<String, String> fieldErrors, String logReason) {
+        ErrorLogAttributes.describe(request, status.value(), code, logReason);
         return ResponseEntity.status(status)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(new ErrorResponse(code, message, fieldErrors));

@@ -10,13 +10,17 @@ spring:
           jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8080/realms/smart-ticket/protocol/openid-connect/certs}
   ai:
     openai:
-      # 金鑰只從環境變數讀取，不得寫進檔案
-      api-key: ${OPENAI_API_KEY:}
+      # 金鑰只從環境變數讀取，不得寫進檔案。未設定時用不具意義的佔位字串讓服務能啟動，
+      # 模型呼叫時才失敗（architecture.md 5.1、10）。設為空字串的情況由 OpenAiDefaultsPostProcessor 處理
+      api-key: ${OPENAI_API_KEY:not-configured}
       chat:
         options:
           # 模型名稱可由環境變數調整，預設用小模型
           model: ${OPENAI_CHAT_MODEL:gpt-4o-mini}
           temperature: 0.0
+    retry:
+      # 模型呼叫不重試（architecture.md 5.1）
+      max-attempts: 1
 
 management:
   endpoints:
@@ -24,12 +28,25 @@ management:
       exposure:
         include: health,info
 
+app:
+  log:
+    # log 檔分層保存（architecture.md 4.2，規則見 logback-spring.xml）。
+    # 這是根目錄，檔案固定寫在其下的 ai-assist-service 子目錄。LOG_DIR 未設定或空白時用系統暫存目錄下的 smart-ticket-logs
+    dir: ${LOG_DIR:}
+    # 各層總大小上限（含使用中的檔案），格式如 500MB、1GB；保留天數固定為一般 30 天、重要 180 天
+    general-max-size: ${LOG_GENERAL_MAX_SIZE:500MB}
+    important-max-size: ${LOG_IMPORTANT_MAX_SIZE:200MB}
+
 logging:
   pattern:
     level: "%5p [%X{requestId:-}]"
   level:
     # 解析失敗時此 logger 會把模型輸出原文寫進 ERROR log（可能含工單內容），關閉；失敗由 TicketTriageService 記 WARN
     org.springframework.ai.converter.BeanOutputConverter: "off"
+    # 重試監聽器即使不重試也會以 WARN 寫出例外訊息，內含模型供應商的錯誤回應（可能帶部分金鑰）
+    org.springframework.ai.retry: "off"
+    # 回應沒有 choices 等情況會把整個 prompt（含工單內容、使用者訊息）寫進 WARN
+    org.springframework.ai.openai: "off"
     # 以下會把原始請求行、header（含 Authorization）、參數、cookie 或輸入值寫進 log，設定同 ticket-service
     org.springframework.web.servlet.mvc.support.DefaultHandlerExceptionResolver: error
     org.apache.coyote.http11.Http11Processor: warn
@@ -41,6 +58,10 @@ server:
   port: ${AI_ASSIST_PORT:8084}
 
 ai:
+  model-http:
+    # 模型 HTTP 呼叫的連線與讀取逾時（architecture.md 5.1）；整體逾時另由下方 timeout 控制
+    connect-timeout: 5s
+    read-timeout: 20s
   assistant:
     # 對話式操作呼叫模型的整體逾時
     timeout: 20s

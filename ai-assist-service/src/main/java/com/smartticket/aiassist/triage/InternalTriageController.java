@@ -34,7 +34,10 @@ public class InternalTriageController {
     public TicketTriage triage(@Valid @RequestBody TriageRequest request) {
         TriageResult result = service.triage(request.title(), request.description());
         if (!result.isSuccess()) {
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "AI_UNAVAILABLE", "AI 分類暫時無法使用");
+            String message = "AI 分類暫時無法使用";
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "AI_UNAVAILABLE", message,
+                    message + "（失敗類型 " + result.failure()
+                            + (result.detail() == null ? "" : ", " + result.detail()) + "）");
         }
         return result.triage();
     }

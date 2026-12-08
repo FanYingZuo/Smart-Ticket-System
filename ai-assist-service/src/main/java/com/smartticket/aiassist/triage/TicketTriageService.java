@@ -1,5 +1,7 @@
 package com.smartticket.aiassist.triage;
 
+import com.smartticket.aiassist.config.ModelCallDiagnostics;
+import com.smartticket.aiassist.config.ModelCallException;
 import jakarta.annotation.PreDestroy;
 import java.util.List;
 import java.util.Locale;
@@ -72,8 +74,10 @@ public class TicketTriageService {
             content = callModel(prompt);
         } catch (TimeoutException e) {
             return fail(TriageFailure.TIMEOUT, null);
+        } catch (ModelCallException e) {
+            return fail(TriageFailure.CALL_ERROR, e.detail());
         } catch (Exception e) {
-            return fail(TriageFailure.CALL_ERROR, e);
+            return fail(TriageFailure.CALL_ERROR, exceptionName(e));
         }
         if (content == null || content.isBlank()) {
             return fail(TriageFailure.PARSE_ERROR, null);
@@ -82,7 +86,7 @@ public class TicketTriageService {
         try {
             parsed = converter.convert(content);
         } catch (Exception e) {
-            return fail(TriageFailure.PARSE_ERROR, e);
+            return fail(TriageFailure.PARSE_ERROR, exceptionName(e));
         }
         TicketTriage validated = validate(parsed);
         if (validated == null) {
@@ -108,7 +112,7 @@ public class TicketTriageService {
                 MDC.setContextMap(context);
             }
             try {
-                ChatResponse response = chatModel.call(prompt);
+                ChatResponse response = ModelCallDiagnostics.call(() -> chatModel.call(prompt));
                 if (response == null || response.getResult() == null) {
                     return null;
                 }
@@ -158,10 +162,13 @@ public class TicketTriageService {
         return whitelist.stream().filter(w -> w.equalsIgnoreCase(v)).findFirst().orElse(null);
     }
 
-    /** WARN 只記原因代碼與例外類別名，不含工單內容、例外訊息（可能夾帶請求內容或金鑰）。 */
-    private TriageResult fail(TriageFailure reason, Exception e) {
-        log.warn("AI 工單分類失敗：reason={}{}", reason,
-                e == null ? "" : ", exception=" + e.getClass().getSimpleName());
-        return TriageResult.failed(reason);
+    private static String exceptionName(Exception e) {
+        return "exception=" + e.getClass().getSimpleName();
+    }
+
+    /** WARN 只記原因代碼、狀態碼與例外類別名，不含工單內容、例外訊息（可能夾帶請求內容或金鑰）。 */
+    private TriageResult fail(TriageFailure reason, String detail) {
+        log.warn("AI 工單分類失敗：reason={}{}", reason, detail == null ? "" : ", " + detail);
+        return TriageResult.failed(reason, detail);
     }
 }
