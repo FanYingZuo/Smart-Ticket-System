@@ -11,6 +11,7 @@ import com.smartticket.ticket.exception.TicketDataInconsistencyException;
 import com.smartticket.ticket.repository.PauseHistoryRepository;
 import com.smartticket.ticket.repository.StatusTransitionRepository;
 import com.smartticket.ticket.event.TicketEventDispatcher;
+import com.smartticket.ticket.event.TicketSnapshot;
 import com.smartticket.ticket.event.TicketStatusChangedEvent;
 import com.smartticket.ticket.repository.TicketRepository;
 import com.smartticket.ticket.sla.SlaCalculator;
@@ -123,10 +124,13 @@ public class TicketTransitionService {
         history.setReason(reason);
         statusTransitionRepository.save(history);
 
-        // 交易提交成功後才發布；回滾不發布，發布失敗也不影響本次轉移（architecture.md 4、6.4）
-        eventDispatcher.publishAfterCommit(new TicketStatusChangedEvent(
-                UUID.randomUUID().toString(), ticketId, fromStatus, toStatus, changedBy, now,
-                MDC.get(RequestIdValve.MDC_KEY)));
+        // 交易提交成功後才組出事件並發布；回滾不發布，發布失敗也不影響本次轉移（architecture.md 4、6.4）。
+        // 快照在提交後才取：提交時 flush 使 @Version 遞增，此時讀到的 version 即提交後的值（architecture.md 6.5）。
+        // 不在交易內提前 flush，以免改變 UPDATE 的時點（衝突與 Jev 寫入的鎖行為依賴提交時才 UPDATE）。
+        String eventId = UUID.randomUUID().toString();
+        String requestId = MDC.get(RequestIdValve.MDC_KEY);
+        eventDispatcher.publishStatusChangedAfterCommit(() -> new TicketStatusChangedEvent(
+                eventId, ticketId, fromStatus, toStatus, changedBy, now, requestId, TicketSnapshot.from(ticket)));
 
         return ticket;
     }

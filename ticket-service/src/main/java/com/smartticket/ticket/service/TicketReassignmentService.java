@@ -5,24 +5,31 @@ import com.smartticket.ticket.config.BusinessTimeZone;
 import com.smartticket.ticket.entity.StatusTransition;
 import com.smartticket.ticket.entity.Ticket;
 import com.smartticket.ticket.entity.TicketStatus;
+import com.smartticket.ticket.event.TicketEventDispatcher;
+import com.smartticket.ticket.event.TicketReassignedEvent;
+import com.smartticket.ticket.event.TicketSnapshot;
 import com.smartticket.ticket.exception.BusinessException;
 import com.smartticket.ticket.exception.ErrorCode;
 import com.smartticket.ticket.repository.StatusTransitionRepository;
 import com.smartticket.ticket.repository.TicketRepository;
+import com.smartticket.ticket.web.RequestIdValve;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * 轉派工單到另一組（architecture.md 3.4、4.1）。只改組別與負責工程師：狀態不變，
  * 不重算也不更動任何 SLA 欄位與停表紀錄；歷程寫入 status_transitions（from 與 to 為同一狀態）。
- * 狀態沒有改變，因此不發布狀態轉移事件。
+ * 狀態沒有改變，因此不發布狀態轉移事件；轉派提交後發布 ticket.reassigned（architecture.md 9.6）。
  */
 @Service
 @RequiredArgsConstructor
@@ -36,6 +43,7 @@ public class TicketReassignmentService {
     private final AssignmentProperties properties;
     private final AutoAssignmentService assignmentService;
     private final Clock clock;
+    private final TicketEventDispatcher eventDispatcher;
 
     /**
      * 檢查順序：多個業務角色、找不到工單、身分不符、狀態不可轉派、組別不存在、已在該組、組別沒有工程師。
@@ -72,14 +80,22 @@ public class TicketReassignmentService {
         ticket.setAssignedTeam(team);
         ticket.setAssigneeId(engineerId);
 
+        LocalDateTime now = BusinessTimeZone.now(clock).truncatedTo(ChronoUnit.MICROS);
         StatusTransition history = new StatusTransition();
         history.setTicket(ticket);
         history.setFromStatus(status);
         history.setToStatus(status);
         history.setChangedBy(caller.username());
-        history.setChangedAt(BusinessTimeZone.now(clock).truncatedTo(ChronoUnit.MICROS));
+        history.setChangedAt(now);
         history.setReason(historyReason(fromTeam, team, reason));
         statusTransitionRepository.save(history);
+
+        // 提交後才組出事件；快照 version 為提交時 flush 後的值（architecture.md 6.5）
+        String eventId = UUID.randomUUID().toString();
+        String requestId = MDC.get(RequestIdValve.MDC_KEY);
+        String changedBy = caller.username();
+        eventDispatcher.publishReassignedAfterCommit(() -> new TicketReassignedEvent(
+                eventId, ticketId, fromTeam, team, changedBy, now, requestId, TicketSnapshot.from(ticket)));
 
         return ticket;
     }

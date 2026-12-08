@@ -36,9 +36,16 @@ class RabbitTicketEventPublisherTest {
     private final RabbitTemplate rabbitTemplate = mock(RabbitTemplate.class);
     private final RabbitTicketEventPublisher publisher = new RabbitTicketEventPublisher(rabbitTemplate, objectMapper);
 
+    private static TicketSnapshot snapshot() {
+        return new TicketSnapshot(Priority.P1, TicketStatus.PENDING, "network", 3L,
+                LocalDateTime.of(2026, 11, 20, 15, 0, 0), LocalDateTime.of(2026, 11, 20, 16, 0, 0), null,
+                false, null, 4L);
+    }
+
     private static TicketStatusChangedEvent event(String requestId) {
         return new TicketStatusChangedEvent("0b0c7a3e-1111-4222-8333-444455556666", 7L, TicketStatus.ASSIGNED,
-                TicketStatus.PENDING, "engineer_a", LocalDateTime.of(2026, 11, 20, 17, 30, 15), requestId);
+                TicketStatus.PENDING, "engineer_a", LocalDateTime.of(2026, 11, 20, 17, 30, 15), requestId,
+                snapshot());
     }
 
     @Test
@@ -75,7 +82,73 @@ class RabbitTicketEventPublisherTest {
         List<String> fields = new java.util.ArrayList<>();
         names.forEachRemaining(fields::add);
         assertThat(fields).containsExactlyInAnyOrder(
-                "eventId", "ticketId", "fromStatus", "toStatus", "changedBy", "changedAt", "requestId");
+                "eventId", "ticketId", "fromStatus", "toStatus", "changedBy", "changedAt", "requestId", "ticket");
+    }
+
+    /** 快照欄位與版本隨事件發布（architecture.md 9.6），不含 title、description。 */
+    @Test
+    void statusChangedEvent_carriesSnapshotWithCommittedVersion() throws IOException {
+        publisher.publish(event("req-1"));
+
+        JsonNode ticket = objectMapper.readTree(sentStatusChanged().getBody()).get("ticket");
+        List<String> fields = new java.util.ArrayList<>();
+        ticket.fieldNames().forEachRemaining(fields::add);
+        assertThat(fields).containsExactlyInAnyOrder("priority", "status", "assignedTeam", "assigneeId",
+                "createdAt", "respondedAt", "resolvedAt", "responseBreached", "resolutionBreached", "version");
+        assertThat(ticket.get("priority").asText()).isEqualTo("P1");
+        assertThat(ticket.get("status").asText()).isEqualTo("PENDING");
+        assertThat(ticket.get("assignedTeam").asText()).isEqualTo("network");
+        assertThat(ticket.get("assigneeId").asLong()).isEqualTo(3L);
+        assertThat(ticket.get("createdAt").asText()).isEqualTo("2026-11-20T15:00:00");
+        assertThat(ticket.get("respondedAt").asText()).isEqualTo("2026-11-20T16:00:00");
+        assertThat(ticket.get("resolvedAt").isNull()).isTrue();
+        assertThat(ticket.get("responseBreached").asBoolean()).isFalse();
+        assertThat(ticket.get("resolutionBreached").isNull()).isTrue();
+        assertThat(ticket.get("version").asLong()).isEqualTo(4L);
+    }
+
+    private Message sentStatusChanged() {
+        ArgumentCaptor<Message> captor = ArgumentCaptor.forClass(Message.class);
+        verify(rabbitTemplate).send(eq("ticket.events"), eq("ticket.status.changed"), captor.capture());
+        return captor.getValue();
+    }
+
+    // ---- 轉派事件（architecture.md 9.6，2026-12-07 新增）----
+
+    private static TicketReassignedEvent reassigned(String requestId) {
+        return new TicketReassignedEvent("2b0c7a3e-1111-4222-8333-444455556666", 7L, "general", "network",
+                "admin_a", LocalDateTime.of(2026, 12, 8, 9, 15, 0), requestId, snapshot());
+    }
+
+    @Test
+    void reassignedEvent_isSentWithReassignedRoutingKey_andCarriesFieldsAndSnapshot() throws IOException {
+        publisher.publish(reassigned("req-5"));
+
+        ArgumentCaptor<Message> captor = ArgumentCaptor.forClass(Message.class);
+        verify(rabbitTemplate).send(eq("ticket.events"), eq("ticket.reassigned"), captor.capture());
+        Message message = captor.getValue();
+        assertThat(message.getMessageProperties().getMessageId()).isEqualTo("2b0c7a3e-1111-4222-8333-444455556666");
+        assertThat((Object) message.getMessageProperties().getHeader("X-Request-Id")).isEqualTo("req-5");
+
+        JsonNode json = objectMapper.readTree(message.getBody());
+        List<String> fields = new java.util.ArrayList<>();
+        json.fieldNames().forEachRemaining(fields::add);
+        assertThat(fields).containsExactlyInAnyOrder(
+                "eventId", "ticketId", "fromTeam", "toTeam", "changedBy", "changedAt", "requestId", "ticket");
+        assertThat(json.get("fromTeam").asText()).isEqualTo("general");
+        assertThat(json.get("toTeam").asText()).isEqualTo("network");
+        assertThat(json.get("changedBy").asText()).isEqualTo("admin_a");
+        assertThat(json.get("changedAt").asText()).isEqualTo("2026-12-08T09:15:00");
+        assertThat(json.get("ticket").get("version").asLong()).isEqualTo(4L);
+        assertThat(json.get("ticket").get("assignedTeam").asText()).isEqualTo("network");
+    }
+
+    @Test
+    void reassignedEvent_brokerFailure_propagatesToCaller() {
+        doThrow(new AmqpConnectException(new java.net.ConnectException("refused")))
+                .when(rabbitTemplate).send(any(String.class), any(String.class), any(Message.class));
+
+        assertThatThrownBy(() -> publisher.publish(reassigned("req-5"))).isInstanceOf(AmqpConnectException.class);
     }
 
     @Test

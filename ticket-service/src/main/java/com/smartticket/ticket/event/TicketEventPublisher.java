@@ -11,4 +11,7 @@ public interface TicketEventPublisher {
 
     /** 「工單已建立」事件（architecture.md 5.2） */
     void publish(TicketCreatedEvent event);
+
+    /** 轉派事件（architecture.md 9.6） */
+    void publish(TicketReassignedEvent event);
 }

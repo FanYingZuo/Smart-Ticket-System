@@ -4,6 +4,31 @@
 
 ---
 
+## 2026-12-08（二）討論記錄 #42
+
+**本次完成（/dispatch）：dashboard-service CQRS，ticket-service 端子步驟**
+- 本次只做 progress.md 中 dashboard 項目的 ticket-service 部分，dashboard-service 模組、Dockerfile、compose、init-db、log 分層與查詢腳本、README 尚未做。因此 progress.md 的 dashboard 項目**未勾選**。
+- `ticket.status.changed` 新增 `ticket` 快照（`TicketSnapshot`，欄位與 9.6 一致，不含 title、description）。
+- 新增 `ticket.reassigned`（`TicketReassignedEvent`，routing key 常數 `REASSIGNED_ROUTING_KEY`），轉派提交後發布，欄位含 fromTeam、toTeam 與快照；轉派不發 `ticket.status.changed`。
+- 版本規則：快照在交易提交後（afterCommit）才組出，不在交易內提前 flush。理由：提前 flush 會改變 UPDATE 時點，破壞 TicketTransitionConcurrencyTest、JevResultServiceTest 既有的併發行為。提交後 Hibernate 已 flush，@Version 為提交後的值（6.5）。
+- `TicketEventDispatcher`：`publishAfterCommit(TicketStatusChangedEvent)` 改為 Supplier 版本；發布失敗只記 ERROR（eventId、ticketId、例外類型），不回滾業務交易。
+- 測試：新增 `TicketReassignmentEventTest`（5 項）；`TicketTransitionEventTest` 新增快照、不含 title／description、連續轉移版本嚴格遞增等 3 項。`RabbitTicketEventPublisherTest` 的頂層欄位清單新增 `ticket`，因 9.6 規定新增快照欄位，並非弱化斷言。
+- 審查後修正：`TicketEventDispatcher` 無交易分支的 Javadoc 原寫「直接組出並發布」，與 6.5 不符，已改寫為明確說明呼叫端必須在交易內使用（僅註解）。
+- reviewer：無阻擋項目。
+- tester：`JAVA_HOME=JDK 17 mvn -q verify`，EXIT=0。ticket 1048、kb 211、notification 64、ai-assist 107，皆 0 failures、0 errors、0 skipped。JaCoCo 行覆蓋率：ticket 97.42%、kb 92.82%、notification 85.68%、ai-assist 90.82%，皆高於 0.40。
+
+**審查建議，本次保留（非阻擋）與理由：**
+- 同一交易內對同一張工單多次呼叫轉移，兩次 afterCommit 會讀到同一份最終快照與 version，違反 6.5「嚴格遞增」。目前**沒有任何路徑**會這樣做：`transitionWithoutPermissionCheck` 只被 `AutoAssignmentService.assign` 呼叫，建單只呼叫一次，`UnassignedTicketRetrier` 每張工單各自一個交易。保留不加守衛，理由是加守衛需要交易內的登記表，改動範圍超出本子步驟；若日後新增此路徑，須在本節補上守衛或改用逐次快照。
+- 快照前提「同一交易在 apply 之後不再修改同一張工單」由程式碼路徑保證，未由程式強制，同上述風險。
+
+**未決事項：**
+- dashboard-service 模組本身（讀取模型 `ticket_sla_views`、事件寫入規則、`GET /api/dashboard/sla`、`GET /api/dashboard/engineer-load`、SpringDoc、JaCoCo）尚未實作。
+- Dockerfile、compose（8085、`DASHBOARD_DB_PASSWORD` 必填）、`init-db` 建立 `dashboard_db` 與帳號、log 分層與 find-log 納入、README 服務表與既有 MySQL 手動建庫步驟，尚未做。
+- `.env` 仍需使用者補上 `DASHBOARD_DB_PASSWORD`（compose 會以 `:?` 要求，缺值時整個 compose 無法啟動；在 dashboard 容器化任務前必須完成）。
+- 系統預設 JDK 為 25，建置須以 JDK 17 執行。`ticket-service/target/` 過去有過期錯誤樁，已修正；若 IDE 仍寫入 target，可能再次發生（見 #41）。
+
+---
+
 ## 2026-12-08（二）討論記錄 #41
 
 **本次完成（/dispatch）：JPA Auditing**

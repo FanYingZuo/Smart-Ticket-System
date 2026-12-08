@@ -10,6 +10,8 @@ import com.smartticket.ticket.entity.TicketStatus;
 import com.smartticket.ticket.event.TicketCreatedEvent;
 import com.smartticket.ticket.event.TicketEventDispatcher;
 import com.smartticket.ticket.event.TicketEventPublisher;
+import com.smartticket.ticket.event.TicketReassignedEvent;
+import com.smartticket.ticket.event.TicketSnapshot;
 import com.smartticket.ticket.event.TicketStatusChangedEvent;
 import com.smartticket.ticket.repository.StatusTransitionRepository;
 import com.smartticket.ticket.repository.TicketRepository;
@@ -200,6 +202,57 @@ class TicketTransitionEventTest {
         assertThat(ticketRepository.findById(id).orElseThrow().getStatus()).isEqualTo(TicketStatus.OPEN);
     }
 
+    /** 快照欄位與提交後的資料列一致（architecture.md 9.6）。 */
+    @Test
+    void snapshot_matchesCommittedRow() {
+        Long id = ticketIn(TicketStatus.OPEN);
+
+        service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "SYSTEM");
+
+        TicketSnapshot snapshot = publisher.events.get(0).ticket();
+        Ticket committed = ticketRepository.findById(id).orElseThrow();
+        assertThat(snapshot).isEqualTo(TicketSnapshot.from(committed));
+        assertThat(snapshot.status()).isEqualTo(TicketStatus.ASSIGNED);
+        assertThat(snapshot.priority()).isEqualTo(Priority.P2);
+        assertThat(snapshot.respondedAt()).isEqualTo(NOW.truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+        assertThat(snapshot.responseBreached()).isNotNull();
+        assertThat(snapshot.createdAt()).isEqualTo(NOW.minusHours(2));
+        assertThat(snapshot.version()).isEqualTo(committed.getVersion());
+    }
+
+    /** 快照不含 title、description（9.6）。 */
+    @Test
+    void snapshot_hasNoTitleOrDescription() {
+        List<String> components = java.util.Arrays.stream(TicketSnapshot.class.getRecordComponents())
+                .map(java.lang.reflect.RecordComponent::getName).toList();
+
+        assertThat(components).doesNotContain("title", "description");
+        assertThat(components).containsExactlyInAnyOrder("priority", "status", "assignedTeam", "assigneeId",
+                "createdAt", "respondedAt", "resolvedAt", "responseBreached", "resolutionBreached", "version");
+    }
+
+    /**
+     * 同一張工單連續轉移：每次事件的 version 嚴格遞增，最後一筆等於資料庫提交後的值（architecture.md 6.5）。
+     * 若組快照前未 flush，第一筆事件的 version 會是交易前的值，與資料庫不符。
+     */
+    @Test
+    void consecutiveTransitions_versionStrictlyIncreasesAndMatchesCommittedValue() {
+        Long id = ticketIn(TicketStatus.OPEN);
+
+        service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "SYSTEM");
+        service.transitionWithoutPermissionCheck(id, TicketStatus.PENDING, "等待客戶", "engineer_a");
+        service.transitionWithoutPermissionCheck(id, TicketStatus.ASSIGNED, null, "engineer_a");
+
+        List<Long> versions = publisher.events.stream().map(e -> e.ticket().version()).toList();
+        assertThat(versions).hasSize(3);
+        assertThat(versions.get(0)).isLessThan(versions.get(1));
+        assertThat(versions.get(1)).isLessThan(versions.get(2));
+        Ticket committed = ticketRepository.findById(id).orElseThrow();
+        assertThat(versions.get(2)).isEqualTo(committed.getVersion());
+        assertThat(versions.get(0)).isEqualTo(committed.getVersion() - 2);
+        assertThat(publisher.events.get(2).ticket().status()).isEqualTo(TicketStatus.ASSIGNED);
+    }
+
     private Long ticketIn(TicketStatus status) {
         Ticket ticket = new Ticket();
         ticket.setTitle("測試工單");
@@ -216,6 +269,8 @@ class TicketTransitionEventTest {
         final List<TicketStatusChangedEvent> events = new CopyOnWriteArrayList<>();
         /** 本測試不經建單流程，只記錄以確認沒有多發「工單已建立」事件 */
         final List<TicketCreatedEvent> createdEvents = new CopyOnWriteArrayList<>();
+        /** 轉派事件（供 TicketReassignmentEventTest 使用） */
+        final List<TicketReassignedEvent> reassignedEvents = new CopyOnWriteArrayList<>();
         volatile String statusSeenByOtherConnection;
         volatile Integer historyCountSeenByOtherConnection;
         private volatile RuntimeException failure;
@@ -228,6 +283,7 @@ class TicketTransitionEventTest {
         void reset() {
             events.clear();
             createdEvents.clear();
+            reassignedEvents.clear();
             failure = null;
             statusSeenByOtherConnection = null;
             historyCountSeenByOtherConnection = null;
@@ -260,6 +316,14 @@ class TicketTransitionEventTest {
         @Override
         public void publish(TicketCreatedEvent event) {
             createdEvents.add(event);
+        }
+
+        @Override
+        public void publish(TicketReassignedEvent event) {
+            if (failure != null) {
+                throw failure;
+            }
+            reassignedEvents.add(event);
         }
     }
 

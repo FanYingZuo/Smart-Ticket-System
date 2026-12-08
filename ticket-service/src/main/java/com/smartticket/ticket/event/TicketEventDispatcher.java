@@ -6,6 +6,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.function.Supplier;
+
 /**
  * 在交易提交成功之後才發布事件（architecture.md 4、5.2、6.4）。
  * 交易回滾時不發布；發布失敗只記 ERROR，不讓已提交的轉移或建單失敗，也不回滾。
@@ -22,9 +24,24 @@ public class TicketEventDispatcher {
         this.publisher = publisher;
     }
 
-    /** 在轉移交易內呼叫：註冊 afterCommit 回呼。沒有進行中的交易時（正式程式不會發生）直接發布。 */
-    public void publishAfterCommit(TicketStatusChangedEvent event) {
-        runAfterCommit(() -> publishSafely(event));
+    /**
+     * 在轉移交易內呼叫：註冊 afterCommit 回呼。事件由 supplier 在提交之後才組出，
+     * 使快照的 version 是提交後的值（architecture.md 6.5）。
+     * <p>注意：沒有進行中的交易時（無交易分支）會直接執行 supplier，此時 {@code @Version} 尚未 flush，
+     * 快照的 version 可能仍是舊值，不符合 6.5「事件版本必須是提交後的值」。因此呼叫端必須在交易內使用本方法。
+     * 目前兩個公開入口（TicketTransitionService 的轉移、TicketReassignmentService 的轉派）都是交易方法，
+     * 不會觸發無交易分支。
+     */
+    public void publishStatusChangedAfterCommit(Supplier<TicketStatusChangedEvent> eventAfterCommit) {
+        runAfterCommit(() -> publishStatusChangedSafely(eventAfterCommit));
+    }
+
+    /**
+     * 在轉派交易內呼叫：提交後組出並發布 ticket.reassigned（architecture.md 9.6）。理由同上。
+     * 無交易分支同樣不會得到提交後的 version，呼叫端必須在交易內使用；目前 TicketReassignmentService 為交易方法，不會觸發此分支。
+     */
+    public void publishReassignedAfterCommit(Supplier<TicketReassignedEvent> eventAfterCommit) {
+        runAfterCommit(() -> publishReassignedSafely(eventAfterCommit));
     }
 
     /**
@@ -36,6 +53,8 @@ public class TicketEventDispatcher {
     }
 
     private static void runAfterCommit(Runnable action) {
+        // 有交易：登記 afterCommit，事件在提交成功後才發布。
+        // 無交易：直接執行，不等待提交；此分支不保證快照 version 為提交後的值，僅供非正式路徑使用（見上方 Javadoc）。
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
@@ -48,14 +67,34 @@ public class TicketEventDispatcher {
         }
     }
 
-    private void publishSafely(TicketStatusChangedEvent event) {
+    private void publishStatusChangedSafely(Supplier<TicketStatusChangedEvent> eventAfterCommit) {
+        String eventId = null;
+        Long ticketId = null;
         try {
+            TicketStatusChangedEvent event = eventAfterCommit.get();
+            eventId = event.eventId();
+            ticketId = event.ticketId();
             publisher.publish(event);
         } catch (Exception ex) {
             // afterCommit 丟出的例外會傳回呼叫端，讓已提交的轉移看起來失敗，所以一律接住。
             // 只記例外類型：框架例外的原文可能夾帶連線資訊（architecture.md 4.2）。
             LOG.error("工單狀態轉移事件發布失敗，轉移已提交，通知不會送出：eventId={} ticketId={} 例外類型={}",
-                    event.eventId(), event.ticketId(), ex.getClass().getSimpleName());
+                    eventId, ticketId, ex.getClass().getSimpleName());
+        }
+    }
+
+    private void publishReassignedSafely(Supplier<TicketReassignedEvent> eventAfterCommit) {
+        String eventId = null;
+        Long ticketId = null;
+        try {
+            TicketReassignedEvent event = eventAfterCommit.get();
+            eventId = event.eventId();
+            ticketId = event.ticketId();
+            publisher.publish(event);
+        } catch (Exception ex) {
+            // 理由同上。轉派已提交，不回滾；只記 eventId、ticketId 與例外類型。
+            LOG.error("工單轉派事件發布失敗，轉派已提交，通知不會送出：eventId={} ticketId={} 例外類型={}",
+                    eventId, ticketId, ex.getClass().getSimpleName());
         }
     }
 

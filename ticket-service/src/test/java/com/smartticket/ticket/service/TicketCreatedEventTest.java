@@ -13,6 +13,7 @@ import com.smartticket.ticket.event.RabbitTicketEventPublisher;
 import com.smartticket.ticket.event.TicketCreatedEvent;
 import com.smartticket.ticket.event.TicketEventDispatcher;
 import com.smartticket.ticket.event.TicketEventPublisher;
+import com.smartticket.ticket.event.TicketReassignedEvent;
 import com.smartticket.ticket.event.TicketStatusChangedEvent;
 import com.smartticket.ticket.exception.BusinessException;
 import com.smartticket.ticket.repository.TicketRepository;
@@ -316,6 +317,12 @@ class TicketCreatedEventTest {
 
         @Override
         public void publish(TicketStatusChangedEvent event) {
+            attempts.add(event);
+            published.add(event);
+        }
+
+        @Override
+        public void publish(TicketReassignedEvent event) {
             attempts.add(event);
             published.add(event);
         }
