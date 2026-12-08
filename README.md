@@ -51,10 +51,11 @@
 
    | 變數 | 用途 |
    |---|---|
-   | `OPENAI_API_KEY` | ai-assist-service 呼叫 OpenAI 的金鑰。不要寫進其他檔案或 commit |
-   | `OPENAI_CHAT_MODEL` | chat 模型名稱，預設 `gpt-4o-mini` |
+   | `OPENAI_API_KEY` | ai-assist-service 與 kb-service（文章向量的 embedding）呼叫 OpenAI 的金鑰。不要寫進其他檔案或 commit |
+   | `OPENAI_CHAT_MODEL` | chat 模型名稱，預設 `gpt-4o-mini`（只有 ai-assist-service 使用） |
 
    - 未設定或設為空字串時，ai-assist-service 以不具意義的佔位金鑰啟動，健康檢查正常；AI 功能在呼叫時才失敗：分類與對話式操作回 503 `AI_UNAVAILABLE`，建單照常成功並採用請求的值。
+   - kb-service 同樣以佔位金鑰啟動。未設定時文章異動的索引失敗（記 ERROR，文章 API 照常成功），`POST /api/kb/search` 回 503 `KB_SEARCH_UNAVAILABLE`。
    - 這種情況下服務仍會向 OpenAI 發出請求（含工單內容或使用者訊息），由對方以金鑰無效拒絕。
    - 修改後執行 `docker compose up -d` 才會生效。
 

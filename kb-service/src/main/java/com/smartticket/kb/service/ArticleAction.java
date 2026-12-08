@@ -4,5 +4,7 @@ package com.smartticket.kb.service;
 public enum ArticleAction {
     READ,
     WRITE,
-    DELETE
+    DELETE,
+    /** 向量索引補建（architecture.md 5.1），限 ADMIN */
+    REINDEX
 }

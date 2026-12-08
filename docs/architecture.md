@@ -368,6 +368,13 @@
   - `OPENAI_API_KEY`：未設定時 kb-service 照常啟動，索引與搜尋失敗並記錄。設定檔的預設值用非空的佔位字串（第 10 節）。
   - Chroma 位址：`kb.chroma.url`，環境變數 `CHROMA_URL`，預設 `http://localhost:8000`；compose 內為 `http://chroma:8000`。
 - **測試**：EmbeddingModel 與 VectorStore 以假物件或本機假伺服器替代，不需要金鑰，也不需要真實 Chroma。可另加 `*IT`，無金鑰時跳過。
+- **實作定案（2026-12-08）**：
+  - 相容性實測結果（Chroma 1.5.9，實作時在暫時容器上實測）：Spring AI 1.0.0 原生 Chroma 向量庫不相容。upsert 與依條件刪除的路徑以 collection 名稱代替 UUID（Chroma 回 400，`Collection ID is not a valid UUIDv4`），建立 collection 只給名稱時距離為 L2。升級到 Spring AI 1.0.3 仍不能解決。因此採用上方第 (2) 項：以 `VectorStore` 介面自寫實作，直接呼叫 Chroma v2 REST，建立 collection 時設 `hnsw:space = cosine`。Spring AI 的 `ChromaFilterExpressionConverter` 仍用於把 Filter 轉為 where 條件。
+  - 補索引時向量庫無法刪除既有向量：回 200，`indexedArticles = 0`、`failedArticles = 文章總數`，並記 ERROR。
+  - 搜尋先查向量、之後才濾掉已刪文章，回傳筆數可能少於 topK，接受此限制。
+  - 補索引進行中的文章即時異動，可能被補索引讀到的舊快照覆蓋，列為已知限制，由 `ADMIN` 再次執行補索引修復。
+  - kb-service 呼叫 OpenAI embedding：連線逾時 5 秒、讀取逾時 20 秒，與 ai-assist-service 的模型呼叫一致。
+  - 切段的最小長度改為 1（Spring AI 預設為 5），避免過短的文章被靜默丟棄、搜尋不到。「標題：…」行只用於 embedding 輸入，儲存與回傳的 content 不含此行。
 
 **RAG 問答（Chroma RAG (c)，ai-assist-service，2026-12-07 定案）：**
 - `POST /api/assistant/ask`，body：
@@ -597,7 +604,7 @@
 - [x] 規則式分派時組別內沒有工程師的補分派：已定案（2026-12-02）於 ticket-service 啟動時掃描 OPEN 工單補分派（見 3.4）
 - [x] 5.2 與 6.3 對 Jev 是否重新選組的描述不一致：已定案（2026-12-04）Jev 不參與選組，只做例外標記（主管介入、資安事件）、打分與問答把關，門檻 0.7，經 RabbitMQ 非同步觸發與寫回（見 3.4、5.2、5.4、6.3）
 - [ ] Jev `noul` 題型的實際請求與回應格式、請求逾時秒數，需實測確認（見 5.2）；與 `Score` 題型同時測試。實測前先依概念格式實作（2026-12-07 定案，見 5.2「實作方式」）
-- [ ] Chroma 1.5.9 與 Spring AI 1.0.0 的相容性：2026-12-07 已檢查 jar，確認 Spring AI 1.0.0 的 Chroma 客戶端使用 v2 API。新增、查詢、依條件刪除仍須在 RAG (b) 的第一步實測；不相容時的替代順序見 5.1
+- [x] Chroma 1.5.9 與 Spring AI 1.0.0 的相容性：2026-12-08 已實測，原生 Chroma 向量庫不相容（upsert 與刪除路徑、距離為 L2），改採自寫 `VectorStore` 呼叫 v2 REST，結果見 5.1「實作定案」
 - [x] RAG 索引與檢索：已定案（2026-12-07）。搜尋 API 為 `POST /api/kb/search`，補索引為 `POST /api/kb/reindex`（限 ADMIN）加上啟動時補索引；刪除文章時索引刪除失敗，殘留向量於搜尋時濾掉（見 5.1）
 - [x] RAG 問答：已定案（2026-12-07）請求與回應格式，相關度門檻 0.4、Top-K 4，rag-eval 時依實測調整（見 5.1）
 - [x] 相似歷史工單檢索：已定案（2026-12-07）只收 CLOSED 工單，經 `ticket.closed` 事件送內容；EMPLOYEE 只搜文章（見 5.1、9.6）
@@ -1067,3 +1074,4 @@ ticket_sla_views                          -- CQRS 讀取模型，每張工單一
 | 2026-12-07 | 梳理里程碑二、三的完整規格。定案內容：<br>• AI 分類接入建單：交易外同步呼叫，失敗退回請求的值。<br>• 服務間驗證：Client Credentials（client `ticket-service`、角色 `SERVICE`），代使用者的呼叫轉傳 Token。<br>• RAG (b)(c)(d) 的索引、搜尋、補索引、問答與已結案工單收錄。<br>• Jev (b)(c) 先依概念格式實作。<br>• dashboard-service：讀取模型、事件快照與版本、兩個 API。<br>• 工單查詢 API、7 天自動結案、SpringDoc、JaCoCo、JPA Auditing、ai-assist-service 容器化與日誌。<br>補記已實作的轉派 API、AI 端點、錯誤碼與 notification_db。新增 2.1 連接埠表、6.5、8.3～8.5、9.4～9.6 與第 10 節；修訂紀錄由第 10 節改為第 11 節。<br>審查後追加定案：<br>• 分類新增 `OTHER`（走預設組別）。<br>• chat 改為須帶一個業務角色。<br>• Jev (c) 判斷與回答都用全部 Top-K。<br>• kb-service 啟動不依賴 Chroma（延後初始化）。<br>• 取 Token 逾時 3 秒。<br>• NULL 排序改用可攜寫法。<br>• 查詢 API 的檢查順序與排序方向。<br>• `suggestedTeam` 只供顯示。<br>（第 1～4、4.1、4.2、5.1、5.2、5.4、6.3～6.5、第 7～11 節） |
 | 2026-12-07 | 定案取 Token 的位址由 `KEYCLOAK_TOKEN_URI` 設定（4.1）；分類回應的 category 缺少、空白或超過 255 字時，整筆視為分類失敗（5.1） |
 | 2026-12-08 | 定案 ai-assist-service 的模型呼叫不重試，HTTP 連線逾時 5 秒、讀取逾時 20 秒（5.1） |
+| 2026-12-08 | RAG (b) 實作定案：Spring AI 原生 Chroma 向量庫不相容，改自寫 `VectorStore` 呼叫 Chroma v2 REST；補索引的向量庫失敗回 200 並記 ERROR；topK 接受少於 topK；補索引與即時異動的競態列為已知限制；kb-service 的 embedding 讀取逾時 20 秒；切段最小長度改為 1（5.1、第 7 節） |

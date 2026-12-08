@@ -7,7 +7,9 @@ public enum ErrorCode {
 
     ARTICLE_NOT_FOUND(HttpStatus.NOT_FOUND),
     FORBIDDEN(HttpStatus.FORBIDDEN),
-    VALIDATION_FAILED(HttpStatus.BAD_REQUEST);
+    VALIDATION_FAILED(HttpStatus.BAD_REQUEST),
+    /** embedding 或 Chroma 不可用（kb-service 搜尋） */
+    KB_SEARCH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE);
 
     private final HttpStatus httpStatus;
 

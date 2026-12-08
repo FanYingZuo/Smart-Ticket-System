@@ -81,6 +81,10 @@ services:
       LOG_DIR: /var/log/smart-ticket
       LOG_GENERAL_MAX_SIZE: "${LOG_GENERAL_MAX_SIZE:-500MB}"
       LOG_IMPORTANT_MAX_SIZE: "${LOG_IMPORTANT_MAX_SIZE:-200MB}"
+      # 選填：未設定時服務照常啟動，索引與搜尋失敗並記錄（architecture.md 5.1）
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      # 向量庫位址（architecture.md 5.1）。不 depends_on chroma：啟動不依賴 Chroma，向量庫於第一次使用時才連線
+      CHROMA_URL: http://chroma:8000
     volumes:
       - kb-logs:/var/log/smart-ticket
     depends_on:

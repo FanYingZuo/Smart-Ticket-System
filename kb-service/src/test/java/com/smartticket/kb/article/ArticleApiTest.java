@@ -3,6 +3,7 @@ package com.smartticket.kb.article;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartticket.kb.entity.Article;
+import com.smartticket.kb.rag.KbVectorStore;
 import com.smartticket.kb.repository.ArticleRepository;
 import com.smartticket.kb.security.TestTokens;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,6 +14,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -42,6 +44,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ArticleApiTest {
 
     private static final String PATH = "/api/articles";
+
+    /** 文章異動會同步索引；這裡以假物件取代向量庫，測試不呼叫真實的 OpenAI 與 Chroma。 */
+    @MockBean
+    private KbVectorStore kbVectorStore;
     /** 使用者輸入值都含此字串；任何 log 都不得出現 */
     private static final String SECRET = "FAKESECRET";
 

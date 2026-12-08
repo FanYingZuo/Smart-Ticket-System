@@ -1,6 +1,7 @@
 package com.smartticket.kb.exception;
 
 import com.smartticket.kb.controller.ArticleController;
+import com.smartticket.kb.controller.KbController;
 import com.smartticket.kb.dto.ErrorResponse;
 import com.smartticket.kb.web.ErrorLogAttributes;
 import com.smartticket.kb.web.ErrorReasons;
@@ -23,7 +24,7 @@ import java.util.stream.Collectors;
  * 只處理明確列出的例外，其餘維持 Spring 預設行為；回應不夾帶框架例外原文，避免洩漏內部細節。
  * 這裡不寫 log，只交代錯誤碼與原因，由 {@code ErrorLogValve} 統一寫一行（architecture.md 4.2）。
  */
-@RestControllerAdvice(assignableTypes = ArticleController.class)
+@RestControllerAdvice(assignableTypes = {ArticleController.class, KbController.class})
 public class ApiExceptionHandler {
 
     @ExceptionHandler(BusinessException.class)

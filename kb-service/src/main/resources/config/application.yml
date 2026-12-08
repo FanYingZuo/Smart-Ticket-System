@@ -2,6 +2,24 @@
 # src/test/resources/application.yml 會整份覆蓋 classpath:/application.yml，
 # 放在這裡可讓測試與正式環境使用同一份 log 格式。
 spring:
+  # 不用 Spring AI 的 ChromaVectorStore 自動設定：它在啟動時就連 Chroma，且 collection 不能設為 cosine、
+  # 寫入與刪除以名稱呼叫 Chroma 1.5.9 會被拒絕。向量庫改由 rag.KbVectorStore 實作（architecture.md 5.1）。
+  autoconfigure:
+    exclude: org.springframework.ai.vectorstore.chroma.autoconfigure.ChromaVectorStoreAutoConfiguration
+  ai:
+    model:
+      # kb-service 只用 embedding，不用 chat 模型（architecture.md 5.1）
+      chat: none
+    openai:
+      # 金鑰只從環境變數讀取。未設定時由 OpenAiDefaultsPostProcessor 改用佔位值，服務照常啟動，
+      # embedding 呼叫時才失敗（architecture.md 5.1、10）
+      api-key: ${OPENAI_API_KEY:not-configured}
+      embedding:
+        options:
+          model: text-embedding-3-small
+    retry:
+      # embedding 呼叫不重試，避免文章 API 在 OpenAI 故障時等待過久（與 ai-assist-service 相同做法）
+      max-attempts: 1
   security:
     oauth2:
       resourceserver:
@@ -11,6 +29,24 @@ spring:
           # 容器內走容器網路（見 docker-compose.yml）。兩者都設定時，啟動不需要連到 Keycloak。
           issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8080/realms/smart-ticket}
           jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8080/realms/smart-ticket/protocol/openid-connect/certs}
+
+kb:
+  chroma:
+    # 容器內為 http://chroma:8000（docker-compose.yml）
+    url: ${CHROMA_URL:http://localhost:8000}
+    # 固定值，本系統只用 Chroma 預設的 tenant 與 database
+    tenant: default_tenant
+    database: default_database
+  embedding-http:
+    # OpenAI embedding 呼叫的連線與讀取逾時（architecture.md 5.1），與 ai-assist-service 的 ai.model-http 相同
+    connect-timeout: 5s
+    read-timeout: 20s
+  index:
+    # 每段的 token 數（architecture.md 5.1）
+    chunk-size: 800
+    backfill-enabled: true
+    backfill-retry-interval: 10s
+    backfill-max-wait: 5m
 
 app:
   log:

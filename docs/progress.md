@@ -104,7 +104,7 @@
   - 未設定 `OPENAI_API_KEY` 時仍可啟動：目前金鑰預設為空字串，Spring AI 啟動會失敗，改用非空的佔位預設值。
   - README 的服務與連接埠表。
   - 規格見 architecture.md 2.1、4.2、第 10 節。
-- [ ] Chroma RAG (b) 索引與檢索（kb-service）：
+- [x] Chroma RAG (b) 索引與檢索（kb-service）：
   - 第一步實測 Spring AI 1.0.0 與 Chroma 1.5.9 的相容性。需要能啟動 Chroma；做不到時先以假伺服器完成實作，實測改由下方【人工】項目補做，並記入 log。
   - collection `smart_ticket_kb`（cosine），切段與 metadata。
   - 文章異動時同步索引，失敗記 ERROR。

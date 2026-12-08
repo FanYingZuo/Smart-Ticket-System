@@ -4,7 +4,39 @@
 
 ---
 
-## 2026-12-08（二）討論記錄 #37
+## 2026-12-08（二）討論記錄 #38
+
+**本次完成（/dispatch）：Chroma RAG (b) 索引與檢索（kb-service）**
+- 第一步相容性實測（Chroma 1.5.9，暫時容器、無 Volume，實測後已移除）：
+  - Spring AI 1.0.0 原生 Chroma 向量庫不相容：upsert 與依條件刪除的路徑以 collection 名稱代替 UUID，回 400 `Collection ID is not a valid UUIDv4`；建立 collection 只給名稱時距離為 L2。升級到 Spring AI 1.0.3 仍不能解決。
+  - 改採規格第 (2) 順序：自寫 `VectorStore` 呼叫 Chroma v2 REST，建立 collection 時設 `hnsw:space = cosine`。以 REST 實測：cosine 的 score 為 1 − distance（45 度向量 0.29289）。
+  - `$in` 與 `$eq` 的 where 條件在 Chroma 1.5.9 實測可用：ENGINEER 的 IN 查詢回 2 筆，EMPLOYEE 的 EQ 查詢回 1 筆。
+- 實作：`KbVectorStore`、`ChromaClient`、`KbIndexService`（切段、metadata、id `{sourceType}-{sourceId}-{chunkIndex}`）、`ArticleIndexListener`（交易提交後同步，失敗只記 type、不記內容）、`StartupBackfill`（不擋啟動；Chroma 未就緒每 10 秒重試、最多 5 分鐘）、`KbSearchService`（依角色 Filter、濾掉已刪文章、topK 接受少於）、`POST /api/kb/search` 與 `POST /api/kb/reindex`（限 ADMIN，以鎖序列化）。
+- 啟動不依賴 Chroma：向量庫延後到第一次使用才初始化，排除 Spring AI 的 Chroma 自動設定；`data.sql` 改為表為空才插入；compose 的 kb-service 只加 `OPENAI_API_KEY` 與 `CHROMA_URL`，沒有 `depends_on` chroma。
+- 依使用者決定（對話中 AskUserQuestion 定案，寫入 architecture.md 5.1 與修訂紀錄）：補索引時向量庫失敗回 200、`indexedArticles=0`、記 ERROR；topK 接受少於；補索引與即時異動的競態列為已知限制；kb-service 的 embedding 連線 5 秒、讀取 20 秒；切段最小長度改為 1；標題行只用於 embedding，不進 content。
+- 測試期間的修正：
+  - `KbIndexServiceTest` 的兩處測試內容太短（少於 5 字），切段後為空。已加長內容，並由「最小長度改為 1」一併覆蓋。斷言未弱化。
+  - `KbVectorStoreTest` 原本以未 start 的 HttpServer 取得埠，該埠仍接受 TCP 連線但永不回應，導致測試卡住超過 16 分鐘。改用 `ServerSocket` 取得確定沒有監聽的埠，加上 `@Timeout`，並改用 `RagConfig.chromaRestClient`（逾時值不變）。
+- tester（JDK 17，`mvn -q test`）通過：ticket-service 1031、kb-service 205、notification-service 64、ai-assist-service 90，共 1390 項，EXIT=0。
+- reviewer 無阻擋項目。U1（cosine 是否生效）以 REST 實測證實；U2（`$in`）以實機證實，並新增 `KbVectorStoreFilterTest`（3 項）。
+
+**審查建議，本次保留（非阻擋）：**
+- `StartupBackfill.backfillIfEmpty()` 不論 embedding 失敗幾篇都記「啟動補索引完成」（INFO）。例如未設定 `OPENAI_API_KEY` 時，會記下「完成」的訊息。日後可改為 `failedArticles > 0` 時記 ERROR 並指向 `POST /api/kb/reindex`。
+- kb-service 的 `spring.ai.retry.max-attempts: 1` 與 Chroma REST 的逾時（連線 5 秒、讀取 30 秒）是實作時加入、規格未明寫。程式與 log 有一致；若要寫入規格，另行決定。
+- `ErrorLogValve` 與 `KbSearchService` 對搜尋失敗各記一行（WARN 加 ERROR），內容不重複，保留。
+- `OpenAiDefaultsPostProcessor` 與 ai-assist-service 的同名類別為複製，未抽成共用模組。
+- `AFTER_COMMIT` 的語意（回滾時不寫入索引）未有整合層級測試，只以程式碼推斷。
+- implementer 曾嘗試讀取 `.env.example`，被 deny 規則擋下，沒有讀到內容，也沒有修改檔案。
+
+**未決事項：**
+- `【人工】` 實測項目仍待使用者執行：`OPENAI_API_KEY` 設定後，建單分類、文章索引與搜尋各一次（progress.md 對應項目）。
+- `.env` 仍需使用者補上 `NOTIFICATION_DB_PASSWORD`、`TICKET_SERVICE_CLIENT_SECRET`、`DASHBOARD_DB_PASSWORD`（後者在 dashboard 任務前）。
+- MySQL 上 `data.sql` 的 `INSERT ... SELECT ... WHERE NOT EXISTS` 已於 MySQL 8.0 驗證（implementer 報告），但未納入自動化測試。
+- 目前 `mvn -q test` 未產生 JaCoCo 報告（門檻尚未設定），覆蓋率未檢查。
+
+---
+
+## 2026-12-07（一）討論記錄 #36
 
 **本次完成（/dispatch）：ai-assist-service 容器化與日誌**
 - 新增 ai-assist-service 的 multi-stage Dockerfile（最終映像檔只含 jre 與 jar，不含 Maven）；compose 內容器 8080、主機 8084，healthcheck 用 `/actuator/health`，log Volume `smart-ticket-ai-assist-logs`；ticket-service 傳入 `AI_ASSIST_URL=http://ai-assist-service:8080`
