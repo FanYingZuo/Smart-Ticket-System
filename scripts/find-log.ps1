@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    以 request id 查詢 ticket-service、kb-service、notification-service、ai-assist-service 的 log（architecture.md 4.2）。
+    以 request id 查詢 ticket-service、kb-service、notification-service、ai-assist-service、dashboard-service 的 log（architecture.md 4.2）。
 .DESCRIPTION
     對每個服務的 log Volume 啟動一個唯讀、不連網路、用完即移除的臨時容器（使用該服務的映像檔），
     搜尋一般層與重要層（含已輪替的舊檔）。服務容器停止時也能查詢。
@@ -25,7 +25,8 @@ $targets = @(
     @{ Service = 'ticket-service'; Volume = 'smart-ticket-ticket-logs'; Image = 'smart-ticket/ticket-service:local' },
     @{ Service = 'kb-service'; Volume = 'smart-ticket-kb-logs'; Image = 'smart-ticket/kb-service:local' },
     @{ Service = 'notification-service'; Volume = 'smart-ticket-notification-logs'; Image = 'smart-ticket/notification-service:local' },
-    @{ Service = 'ai-assist-service'; Volume = 'smart-ticket-ai-assist-logs'; Image = 'smart-ticket/ai-assist-service:local' }
+    @{ Service = 'ai-assist-service'; Volume = 'smart-ticket-ai-assist-logs'; Image = 'smart-ticket/ai-assist-service:local' },
+    @{ Service = 'dashboard-service'; Volume = 'smart-ticket-dashboard-logs'; Image = 'smart-ticket/dashboard-service:local' }
 )
 $tierNames = @{ general = '一般層'; important = '重要層' }
 

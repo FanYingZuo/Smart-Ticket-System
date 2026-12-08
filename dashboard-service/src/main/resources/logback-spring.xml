@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    log 分層保存（architecture.md 4.2）。console 輸出沿用 Spring Boot 預設設定；
+    格式與各 logger 的層級仍由 config/application.yml 的 logging.* 控制。
+    保留天數固定；根目錄與大小上限由 app.log.* 設定。
+    檔案固定寫在根目錄下以服務名為名的子目錄，兩服務即使共用根目錄也不會寫到或清掉彼此的檔案。
+-->
+<configuration>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+    <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+
+    <!-- 未設定或空白時的預設目錄由 LogRootDirectory 決定 -->
+    <springProperty scope="context" name="APP_LOG_DIR" source="app.log.dir"/>
+    <define name="LOG_ROOT" class="com.smartticket.dashboard.logging.LogRootDirectory"/>
+    <property name="SERVICE_LOG_DIR" value="${LOG_ROOT}/dashboard-service"/>
+    <springProperty scope="local" name="GENERAL_MAX_SIZE" source="app.log.general-max-size"
+                    defaultValue="500MB"/>
+    <springProperty scope="local" name="IMPORTANT_MAX_SIZE" source="app.log.important-max-size"
+                    defaultValue="200MB"/>
+
+    <!-- 一般層：所有 log，30 天 -->
+    <appender name="GENERAL_FILE" class="com.smartticket.dashboard.logging.LogFileAppender">
+        <file>${SERVICE_LOG_DIR}/general.log</file>
+        <encoder>
+            <pattern>${FILE_LOG_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+        <rollingPolicy class="com.smartticket.dashboard.logging.CappedRollingPolicy">
+            <fileNamePattern>${SERVICE_LOG_DIR}/general.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxHistory>30</maxHistory>
+            <maxSize>${GENERAL_MAX_SIZE}</maxSize>
+        </rollingPolicy>
+    </appender>
+
+    <!-- 重要層：ERROR 以上，以及帶 IMPORTANT marker 的紀錄（401、403），180 天 -->
+    <appender name="IMPORTANT_FILE" class="com.smartticket.dashboard.logging.LogFileAppender">
+        <filter class="com.smartticket.dashboard.logging.ImportantLogFilter"/>
+        <file>${SERVICE_LOG_DIR}/important.log</file>
+        <encoder>
+            <pattern>${FILE_LOG_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+        <rollingPolicy class="com.smartticket.dashboard.logging.CappedRollingPolicy">
+            <fileNamePattern>${SERVICE_LOG_DIR}/important.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxHistory>180</maxHistory>
+            <maxSize>${IMPORTANT_MAX_SIZE}</maxSize>
+        </rollingPolicy>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="GENERAL_FILE"/>
+        <appender-ref ref="IMPORTANT_FILE"/>
+    </root>
+</configuration>

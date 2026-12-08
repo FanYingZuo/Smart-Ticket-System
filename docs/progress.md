@@ -131,7 +131,7 @@
   - kb-service 的 `articles.created_at`、`updated_at` 與 ticket-service 的 `tickets.updated_at` 改由 Auditing 維護。
   - `tickets.created_at` 不變。
   - 規格見 architecture.md 第 10 節、6.5、8.1、8.2。
-- [ ] dashboard-service CQRS：
+- [x] dashboard-service CQRS：
   - 新模組：Dockerfile、compose（8085），log 分層，find-log 納入。
   - 資料庫：init-db 建立 `dashboard_db` 與帳號 `dashboard`，密碼 `DASHBOARD_DB_PASSWORD` 必填。
   - ticket-service 端：`ticket.status.changed` 加上提交後的工單快照與 version；轉派改為發布 `ticket.reassigned`。

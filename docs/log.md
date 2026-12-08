@@ -4,6 +4,34 @@
 
 ---
 
+## 2026-12-09（三）討論記錄 #45
+
+**本次完成（/dispatch）：dashboard-service 日誌分層保存、find-log 納入、README 日誌段（dashboard-service CQRS 最後子步驟）**
+- dashboard-service 比照 ticket-service 實作 log 分層：一般層 30 天、500MB，重要層 180 天、200MB；重要層含 ERROR、401、403（IMPORTANT marker）；兩層分開限制大小，超限或過期刪除最舊的檔。子目錄 `dashboard-service`，Volume `smart-ticket-dashboard-logs`。
+- 環境變數 `LOG_DIR`、`LOG_GENERAL_MAX_SIZE`、`LOG_IMPORTANT_MAX_SIZE` 與 compose 一致，預設值依規格。
+- `scripts/find-log.ps1` 納入 dashboard-service（Volume 與映像名與 compose 一致）；README 日誌段與專案結構更新為五個服務。
+- 測試：`LogFileTest`（6）、`LogRetentionTest`（11）、`LogSettingsTest`（8）。測試用 `target/test-logs`，不寫入真實目錄。
+- `LogFileTest` 與 ticket 版不完全相同：dashboard 沒有工單轉移端點與無效簽章工具，401、403 改以 `GET /api/dashboard/sla` 測試，401、403 斷言只比對前綴。
+- reviewer：無阻擋項目。兩項建議保留（非阻擋）：
+  - A：401、403 斷言可比對完整理由，並補無效簽章 Token 案例（ticket 版有、dashboard 版未移植，同一程式路徑仍有覆蓋）。
+  - B：移除 400 案例後，「非 401／403 的 4xx 只進一般層」目前只由 404 覆蓋，可視需要補回。
+- tester：`JAVA_HOME=JDK 17 mvn -q verify`，EXIT=0。ticket 1048、kb 211、notification 64、ai-assist 107、dashboard 160，皆 0 failures。JaCoCo 皆高於 0.40：ticket 97.30%、kb 92.54%、notification 83.43%、ai-assist 91.99%、dashboard 94.91%。
+
+**既有不穩定測試的修正（獨立 commit）：**
+- `ai-assist-service` 的 `ModelFailureLogTest` 在整體 verify 中多次失敗（共三次），單獨執行全部通過。原因是固定上限的輪詢（約 5 秒）等待非同步寫入的 ERROR 行，整體負載下可能逾時。
+- 修正：改為條件成立即結束的等待（上限 30 秒，只作安全上限）；斷言內容逐條保留，未放寬。
+- 這個測試不在 dashboard 任務範圍內，但它阻擋整體 verify，因此一併修正，並以獨立 commit 記錄。
+- 觀察：ticket-service 的 `LogFileTest` 也曾因同樣的非同步 log 等待失敗一次（整體 verify 中），重跑通過。尚未修正，若再次失敗應比照處理。
+
+**未決事項：**
+- `.env` 需要使用者確認已加入 `DASHBOARD_DB_PASSWORD`，且 `.env.example` 已加入同名假值。`.env.example` 目前在工作樹中為已修改狀態，本次未納入任何 commit（內容由使用者自行管理，agent 無權讀寫）。
+- 既有 MySQL 的 `mysql-data` Volume 須依 README 手動建立 `dashboard_db` 與帳號（【人工】項目）。
+- 建議之後統一：`LogFileTest` 的 401、403 完整理由比對與無效簽章案例（審查建議 A、B）。
+- dashboard 的 requestId 不合法處理與 notification 不一致（見 #43，保留）。
+- `ticket-service` 的 `LogFileTest` 時序等待：若再次失敗，比照 `ModelFailureLogTest` 改為條件等待。
+
+---
+
 ## 2026-12-08（二）討論記錄 #44
 
 **本次完成（/dispatch）：dashboard-service 部署基礎設施（log 分層與 find-log 尚未做）**

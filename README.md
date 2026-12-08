@@ -342,7 +342,7 @@ Token 有效期限很短（Keycloak 預設 5 分鐘），過期後重新取得�
 
 ## 日誌
 
-適用於 ticket-service、kb-service、notification-service 與 ai-assist-service（notification-service 沒有業務 HTTP API，request id 來自消費的事件，見「異步通知」）。log 除了輸出到 console（`docker compose logs`），也寫成檔案並保存在 Docker Volume，容器重建後仍保留。
+適用於 ticket-service、kb-service、notification-service、ai-assist-service 與 dashboard-service（notification-service 沒有業務 HTTP API，request id 來自消費的事件，見「異步通知」）。log 除了輸出到 console（`docker compose logs`），也寫成檔案並保存在 Docker Volume，容器重建後仍保留。
 
 ### 用 request id 查詢
 
@@ -352,7 +352,7 @@ Token 有效期限很短（Keycloak 預設 5 分鐘），過期後重新取得�
 powershell -ExecutionPolicy Bypass -File .\scripts\find-log.ps1 <request id>
 ```
 
-- 同時搜尋四個服務的一般層與重要層（含已輪替的舊檔），列出完整紀錄與堆疊，並標示服務、層級與檔名。重要紀錄兩層各有一份，會列出兩次。
+- 同時搜尋五個服務的一般層與重要層（含已輪替的舊檔），列出完整紀錄與堆疊，並標示服務、層級與檔名。重要紀錄兩層各有一份，會列出兩次。
 - request id 須完全相同（區分大小寫；查 `abc` 不會列出 `abc-1`）。
 - 服務容器停止時也能查詢。腳本會用服務的映像檔啟動唯讀、不連網路、用完即移除的臨時容器讀取 Volume，所以需要 Docker 正在執行，且映像檔仍存在（`docker compose build` 可重建）。
 - 結束代碼：`0` 找到紀錄；`1` 全部讀取成功但查無紀錄；`2` 參數錯誤，或 Docker 未啟動、Volume／檔案讀取失敗等，此時結果不完整，不能當作查無紀錄。
@@ -369,7 +369,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\find-log.ps1 <request id>
 - 每天輪替一次，單一檔案寫滿時也會輪替（單檔大小為上限的十分之一，最多 10 MB）。舊檔名稱如 `general.2026-12-01.0.log`。
 - 超過保留天數，或總大小（含使用中的檔案）超過上限時，刪除最舊的檔案。服務啟動時、每次輪替時與之後每小時各清理一次。已刪除的紀錄查不到。
 - 使用中的檔案如果超過保留天數都沒有新紀錄，服務啟動時或每小時檢查時會清空重開。
-- 每個服務固定寫在 log 根目錄下以服務名為名的子目錄（`ticket-service/`、`kb-service/`、`notification-service/`、`ai-assist-service/`），共用根目錄也不會寫到或清掉彼此的檔案。
+- 每個服務固定寫在 log 根目錄下以服務名為名的子目錄（`ticket-service/`、`kb-service/`、`notification-service/`、`ai-assist-service/`、`dashboard-service/`），共用根目錄也不會寫到或清掉彼此的檔案。
 
 ### 設定
 
@@ -381,9 +381,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\find-log.ps1 <request id>
 
 - `LOG_DIR` 請使用專門放本系統 log 的目錄：服務會刪除各服務子目錄內過期或超量的 `general*.log`、`important*.log`，不要在裡面放其他需要保留的檔案。
 - 測試時服務的 log 固定寫到各模組的 `target/test-logs` 底下，不受 `LOG_DIR` 影響（由 `src/test/resources/config/application.properties` 指定）；清理規則的測試另用 JUnit 建立的獨立暫存目錄。測試不會寫入或清理上述預設目錄。
-- Docker Compose：兩個大小設定同時套用到四個服務（上限仍各自計算），可寫在 `.env` 或啟動前設定在 shell，修改後執行 `docker compose up -d` 才會生效。
+- Docker Compose：兩個大小設定同時套用到五個服務（上限仍各自計算），可寫在 `.env` 或啟動前設定在 shell，修改後執行 `docker compose up -d` 才會生效。
 - 保留天數固定，沒有設定項。大小設定格式錯誤或小於 `10KB` 時，服務會啟動失敗。
-- 四個 Volume 的名稱固定為 `smart-ticket-ticket-logs`、`smart-ticket-kb-logs`、`smart-ticket-notification-logs`、`smart-ticket-ai-assist-logs`。
+- 五個 Volume 的名稱固定為 `smart-ticket-ticket-logs`、`smart-ticket-kb-logs`、`smart-ticket-notification-logs`、`smart-ticket-ai-assist-logs`、`smart-ticket-dashboard-logs`。
 
 ### 已知限制
 
@@ -426,6 +426,10 @@ docker compose down -v
 │   ├── pom.xml
 │   └── src/
 ├── ai-assist-service/       # AI 輔助服務（工單分類、對話式轉派）
+│   ├── Dockerfile
+│   ├── pom.xml
+│   └── src/
+├── dashboard-service/       # 主管儀表板（SLA 達成率、工程師負載；消費工單事件）
 │   ├── Dockerfile
 │   ├── pom.xml
 │   └── src/

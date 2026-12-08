@@ -21,6 +21,16 @@ management:
       # 健康檢查不依賴 RabbitMQ：連線會自動恢復，暫時中斷不應判定本服務不健康
       enabled: false
 
+app:
+  log:
+    # log 檔分層保存（architecture.md 4.2，規則見 logback-spring.xml）。
+    # 容器內由 docker-compose.yml 指到掛載 Volume 的目錄；本機直接執行時寫到系統暫存目錄，不寫進專案。
+    # 這是根目錄，檔案固定寫在其下的 dashboard-service 子目錄。LOG_DIR 未設定或空白時用系統暫存目錄下的 smart-ticket-logs
+    dir: ${LOG_DIR:}
+    # 各層總大小上限（含使用中的檔案），格式如 500MB、1GB；保留天數固定為一般 30 天、重要 180 天
+    general-max-size: ${LOG_GENERAL_MAX_SIZE:500MB}
+    important-max-size: ${LOG_IMPORTANT_MAX_SIZE:200MB}
+
 dashboard:
   retry:
     # 消費失敗的本地重試（architecture.md 6.4）：失敗後最多再重試 max-retries 次，間隔從 initial-interval 起依 multiplier 遞增
