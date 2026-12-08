@@ -8,6 +8,8 @@ services:
       KEYCLOAK_DB_PASSWORD: "${KEYCLOAK_DB_PASSWORD:?請在 .env 設定 KEYCLOAK_DB_PASSWORD，不可為空}"
       # init-db 腳本用來建立 notification-service 專屬帳號 notification（只授權 notification_db）
       NOTIFICATION_DB_PASSWORD: "${NOTIFICATION_DB_PASSWORD:?請在 .env 設定 NOTIFICATION_DB_PASSWORD，不可為空}"
+      # init-db 腳本用來建立 dashboard-service 專屬帳號 dashboard（只授權 dashboard_db）
+      DASHBOARD_DB_PASSWORD: "${DASHBOARD_DB_PASSWORD:?請在 .env 設定 DASHBOARD_DB_PASSWORD，不可為空}"
     ports:
       - "3306:3306"
     volumes:
@@ -158,6 +160,41 @@ services:
       retries: 5
       start_period: 40s
 
+  dashboard-service:
+    image: smart-ticket/dashboard-service:local
+    build:
+      context: .
+      dockerfile: dashboard-service/Dockerfile
+    ports:
+      - "8085:8080"
+    environment:
+      # 專屬資料庫與帳號 dashboard（見 init-db），與其他服務分開
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/dashboard_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Taipei
+      SPRING_DATASOURCE_USERNAME: dashboard
+      SPRING_DATASOURCE_PASSWORD: "${DASHBOARD_DB_PASSWORD:?請在 .env 設定 DASHBOARD_DB_PASSWORD，不可為空}"
+      # 驗證 Token：與其他服務相同的 issuer 與容器網路上的驗證金鑰位址
+      KEYCLOAK_ISSUER_URI: http://localhost:8080/realms/smart-ticket
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/smart-ticket/protocol/openid-connect/certs
+      # 消費工單事件（architecture.md 6）
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PASSWORD: "${RABBITMQ_PASSWORD:?請在 .env 設定 RABBITMQ_PASSWORD，不可為空}"
+      LOG_DIR: /var/log/smart-ticket
+      LOG_GENERAL_MAX_SIZE: "${LOG_GENERAL_MAX_SIZE:-500MB}"
+      LOG_IMPORTANT_MAX_SIZE: "${LOG_IMPORTANT_MAX_SIZE:-200MB}"
+    volumes:
+      - dashboard-logs:/var/log/smart-ticket
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
   rabbitmq:
     image: rabbitmq:4.4.1-management
     # node 名稱是 rabbit@<hostname>，資料目錄也依 node 名稱區分；
@@ -258,3 +295,5 @@ volumes:
     name: smart-ticket-notification-logs
   ai-assist-logs:
     name: smart-ticket-ai-assist-logs
+  dashboard-logs:
+    name: smart-ticket-dashboard-logs

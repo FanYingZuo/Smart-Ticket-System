@@ -7,6 +7,7 @@ set -euo pipefail
 : "${DB_APP_PASSWORD:?必須在 .env 設定 DB_APP_PASSWORD（不可為空）}"
 : "${KEYCLOAK_DB_PASSWORD:?必須在 .env 設定 KEYCLOAK_DB_PASSWORD（不可為空）}"
 : "${NOTIFICATION_DB_PASSWORD:?必須在 .env 設定 NOTIFICATION_DB_PASSWORD（不可為空）}"
+: "${DASHBOARD_DB_PASSWORD:?必須在 .env 設定 DASHBOARD_DB_PASSWORD（不可為空）}"
 
 mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" <<EOSQL
 CREATE DATABASE IF NOT EXISTS ticket_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -27,5 +28,11 @@ GRANT ALL PRIVILEGES ON keycloak_db.* TO 'keycloak'@'%';
 CREATE DATABASE IF NOT EXISTS notification_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER IF NOT EXISTS 'notification'@'%' IDENTIFIED BY '${NOTIFICATION_DB_PASSWORD}';
 GRANT ALL PRIVILEGES ON notification_db.* TO 'notification'@'%';
+
+-- dashboard-service 專用庫與專屬帳號 dashboard（architecture.md 2.1）。
+-- 只授權 dashboard_db；其他業務帳號與 dashboard 帳號互不授權。
+CREATE DATABASE IF NOT EXISTS dashboard_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'dashboard'@'%' IDENTIFIED BY '${DASHBOARD_DB_PASSWORD}';
+GRANT ALL PRIVILEGES ON dashboard_db.* TO 'dashboard'@'%';
 FLUSH PRIVILEGES;
 EOSQL

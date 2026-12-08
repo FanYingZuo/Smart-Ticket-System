@@ -10,7 +10,8 @@
 | kb-service | 知識庫文章管理 | 8082 |
 | notification-service | 消費工單狀態轉移事件，寫入通知歷程（見「異步通知」） | 8083 |
 | ai-assist-service | AI 工單分類、對話式轉派（沒有資料庫） | 8084 |
-| MySQL 8.0 | 關聯式資料庫（ticket_db、kb_db、keycloak_db、notification_db） | 3306 |
+| dashboard-service | 主管儀表板：SLA 達成率、工程師負載（消費工單事件建立讀取模型） | 8085 |
+| MySQL 8.0 | 關聯式資料庫（ticket_db、kb_db、keycloak_db、notification_db、dashboard_db） | 3306 |
 | RabbitMQ 4.4 | 訊息佇列（含管理介面） | 5672（AMQP）、15672（管理介面） |
 | Chroma 1.5 | 向量資料庫（知識庫向量索引） | 8000 |
 | Keycloak 26.8 | 身分提供者（登入、發放 Token、角色管理） | 8080 |
@@ -31,6 +32,7 @@
    | `DB_APP_PASSWORD` | MySQL 業務服務帳號 `app` 的密碼 |
    | `KEYCLOAK_DB_PASSWORD` | MySQL 的 Keycloak 專屬帳號 `keycloak` 的密碼 |
    | `NOTIFICATION_DB_PASSWORD` | MySQL 的 notification-service 專屬帳號 `notification` 的密碼（只授權 `notification_db`） |
+   | `DASHBOARD_DB_PASSWORD` | MySQL 的 dashboard-service 專屬帳號 `dashboard` 的密碼（只授權 `dashboard_db`） |
    | `RABBITMQ_PASSWORD` | RabbitMQ 使用者 `app` 的密碼（ticket-service、notification-service 連線也使用此值） |
    | `KEYCLOAK_ADMIN_PASSWORD` | Keycloak 初始管理員 `admin` 的密碼 |
    | `KEYCLOAK_TEST_EMPLOYEE_PASSWORD` | 測試帳號 `test-employee`（`EMPLOYEE`）的密碼 |
@@ -71,6 +73,7 @@
 - kb-service 健康檢查：http://localhost:8082/actuator/health
 - notification-service 健康檢查：http://localhost:8083/actuator/health
 - ai-assist-service 健康檢查：http://localhost:8084/actuator/health
+- dashboard-service 健康檢查：http://localhost:8085/actuator/health
 - RabbitMQ 管理介面：http://localhost:15672（帳號 `app`，密碼見 `.env` 的 `RABBITMQ_PASSWORD`）
 - Keycloak 管理主控台：http://localhost:8080/admin（帳號 `admin`，密碼見 `.env` 的 `KEYCLOAK_ADMIN_PASSWORD`）
 - Chroma 心跳檢查：http://localhost:8000/api/v2/heartbeat
@@ -91,6 +94,10 @@ docker compose up -d
 ### 加入 notification-service 之前就啟動過的環境
 
 `mysql-data` Volume 已存在時不會重跑 `init-db/`，`notification_db` 與 `notification` 帳號不會自動建立。先在 `.env` 補上 `NOTIFICATION_DB_PASSWORD`，再依上一節的步驟手動執行一次 `01-create-databases.sh`，然後 `docker compose up -d --build`。
+
+### 加入 dashboard-service 之前就啟動過的環境
+
+`mysql-data` Volume 已存在時不會重跑 `init-db/`，`dashboard_db` 與 `dashboard` 帳號不會自動建立。先在 `.env` 補上 `DASHBOARD_DB_PASSWORD`（否則 `docker compose` 會報錯停止），再依「加入 Keycloak 之前就啟動過的環境」的步驟手動執行一次 `01-create-databases.sh`，然後 `docker compose up -d --build`。
 
 ## 異步通知
 

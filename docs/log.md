@@ -4,6 +4,28 @@
 
 ---
 
+## 2026-12-08（二）討論記錄 #44
+
+**本次完成（/dispatch）：dashboard-service 部署基礎設施（log 分層與 find-log 尚未做）**
+- `dashboard-service/Dockerfile`：比照 notification-service、ai-assist-service（multi-stage、curl 供 healthcheck）。
+- `docker-compose.yml`：新增 dashboard-service（主機 8085 → 容器 8080，healthcheck，depends_on mysql 與 rabbitmq healthy）；`DASHBOARD_DB_PASSWORD` 與 `RABBITMQ_PASSWORD` 以 `:?` 必填；Keycloak 與 RabbitMQ 環境變數名稱與程式的佔位符一致；頂層新增 `dashboard-logs`（`smart-ticket-dashboard-logs`）。
+- `init-db/01-create-databases.sh`：新增 `dashboard_db` 與帳號 `dashboard`，只授權 `dashboard_db`，密碼只用環境變數，重跑具冪等性。
+- `README.md`：服務表、必填變數表、健康檢查清單、既有環境段落（加入 dashboard-service 之前就啟動過的環境）。
+- 實作者宣告的偏離，審查接受：
+  - mysql 服務多一行 `DASHBOARD_DB_PASSWORD`：init-db 以 `:?` 檢查容器內變數，與既有 `NOTIFICATION_DB_PASSWORD`、`KEYCLOAK_DB_PASSWORD` 的做法一致。
+  - 已宣告 `LOG_DIR`、`LOG_GENERAL_MAX_SIZE`、`LOG_IMPORTANT_MAX_SIZE`，程式尚未讀取（logback 檔案輸出為下一子步驟），與其他服務 compose 寫法一致。
+- reviewer：無阻擋項目。
+- tester：`JAVA_HOME=JDK 17 mvn -q verify`，EXIT=0；ticket 1048、kb 211、notification 64、ai-assist 107、dashboard 135，皆 0 failures。JaCoCo 皆高於 0.40。`docker compose config -q` EXIT=0；服務清單包含 dashboard-service，Volume 清單包含 dashboard-logs。`docker build --check -f dashboard-service/Dockerfile .` 無警告。
+- 未執行：`docker compose up`、映像建置與實際 MySQL 初始化（本次為靜態檢查，實際啟動留待 compose 驗收）。
+
+**未決事項：**
+- `.env` 需要使用者加入 `DASHBOARD_DB_PASSWORD=<自行設定，英數字>`。compose 以 `:?` 要求，缺值時整個 compose 無法啟動。
+- `.env.example` 需由使用者手動加入同名假值（agent 無權讀寫 `.env*`）。審查無法確認該檔是否已含此變數。
+- dashboard 的 log 分層保存與檔案輸出、`scripts/find-log.ps1` 納入、README 專案結構與日誌 Volume 清單：尚未做。progress.md 的 dashboard 項目**保持未勾選**，待這些完成後再勾。
+- 既有 MySQL 的 `mysql-data` Volume 若已存在，init-db 不會重跑，須依 README 段落手動建立 `dashboard_db` 與帳號（這是【人工】項目，由使用者執行）。
+
+---
+
 ## 2026-12-08（二）討論記錄 #43
 
 **本次完成（/dispatch）：dashboard-service 核心模組（部署項目尚未做）**
