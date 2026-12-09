@@ -4,6 +4,21 @@
 
 ---
 
+## 2026-12-10（四）討論記錄 #54
+
+**本次完成：修正 Jev (b) score 題（#53 未決事項「Jev (b) 真實呼叫失敗」已查明）**
+- 原因：`score` 題缺少必填的 `criteria` 陣列，Jev 對整個請求回 422，兩個 `noul` 標記也一起失敗；(c) 只有 `noul` 題所以正常。另外 Jev 的 `score` 由 0 起算（5 級為 0～4），與規格的 1～5 不同。以一次性 ai-assist 容器送假工單內容實測確認。
+- 使用者授權後修改：`docs/architecture.md` 5.2、5.3 與修訂紀錄（以「加 1 換算」取代 2026-12-09「不做換算」）；ai-assist-service 的 `jev` 套件與測試（implementer）。
+- tester：完整 `mvn -q verify` EXIT=0，1971 個測試、0 失敗、0 略過（`target/surefire-reports` 內一份 2026-12-09 的舊 `TicketTriageServiceOpenAiIT` 報告不是本次結果）。ai-assist 行覆蓋率 94.05%。
+- reviewer：程式與測試無阻擋；兩處 5.2 的舊敘述已由總管修正。
+
+**未決事項：**
+- 修正後的程式尚未對真實 Jev 實跑（需重建 ai-assist-service 容器後建一張工單，確認五個欄位有值）。準確率與逾時仍未實測，`progress.md`「Jev 真實呼叫實測」維持未勾選。
+- 授權範圍（5.2、5.3）以外仍有過時敘述，未修改，需使用者同意：architecture.md 5.4（「先依概念格式實作」）、第 7 節 Jev 實測項、11.6、13.2；README.md 的 Jev／OpenAI「未實測」敘述。
+- reviewer 建議補一個帶 `confidence`、`legend`、`probabilities` 的解析測試（程式忽略未知欄位），未做。
+
+---
+
 ## 2026-12-10（四）討論記錄 #53
 
 **本次完成：m2 的【人工】項目 5 項與 Swagger UI 截圖（使用者操作，Claude 引導與驗證）**

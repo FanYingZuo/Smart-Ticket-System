@@ -16,7 +16,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Jev 格式的唯一集中處：組請求（architecture.md 5.2「Request 結構」）與解析回應（「Response 結構」）。
- * 實測後只需修改本類別與 architecture.md 5.2（2026-12-07 定案）。
+ * 格式有變動時只需修改本類別、{@link JevQuestion} 與 architecture.md 5.2。
  * 有兩組用途：(b) 工單的五題（{@link #toRequest}、{@link #parse}），與 (c) 問答把關的 {@code answerable} 一題
  * （{@link #toAnswerableRequest}、{@link #parseAnswerable}，architecture.md 5.4）。
  * {@code answerable} 刻意不放進 {@link JevQuestion}：該列舉代表 (b) 同一個請求的五題，
@@ -26,7 +26,8 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>不直接 cast。題目缺漏或為 null → {@code MISSING}；不是 JSON 物件的值 → {@code TYPE_MISMATCH}。</li>
  *   <li>noul：必須是 JSON 數字，範圍 0～1（含端點），原值保留。</li>
- *   <li>score：必須是 JSON 數字，範圍 1～5（含端點）；先檢查原值範圍，通過後以 HALF_UP 換算為兩位小數，不做刻度換算（2026-12-09 定案）。</li>
+ *   <li>score：必須是 JSON 數字，Jev 由 0 起算，原值範圍 0～4（含端點）；先檢查原值範圍，
+ *       通過後加 1 換算為 1～5，再以 HALF_UP 取兩位小數（2026-12-10 定案）。</li>
  *   <li>回應若帶 {@code type}，必須與題型一致，否則 {@code TYPE_MISMATCH}；未帶則不檢查。</li>
  *   <li>回應不是合法 JSON 物件，或 {@code answers} 存在但不是物件 → 五題都是 {@code INVALID_RESPONSE}；
  *       {@code answers} 缺漏或為 null → 五題都是 {@code MISSING}。</li>
@@ -37,9 +38,14 @@ public class JevConverter {
 
     private static final BigDecimal NOUL_MIN = BigDecimal.ZERO;
     private static final BigDecimal NOUL_MAX = BigDecimal.ONE;
-    private static final BigDecimal SCORE_MIN = BigDecimal.ONE;
-    private static final BigDecimal SCORE_MAX = BigDecimal.valueOf(5);
+    /** Jev 回傳的 score 原值範圍：由 0 起算，五級為 0～4。 */
+    private static final BigDecimal SCORE_MIN = BigDecimal.ZERO;
+    private static final BigDecimal SCORE_MAX = BigDecimal.valueOf(4);
+    /** 加在 Jev 原值上，換算為本系統的 1～5。 */
+    private static final BigDecimal SCORE_OFFSET = BigDecimal.ONE;
     private static final int SCORE_SCALE = 2;
+    /** 小於此值的原值四捨五入兩位後為 0。 */
+    private static final BigDecimal SCORE_ROUNDS_TO_ZERO_BELOW = new BigDecimal("0.005");
 
     /** 問答把關的題目代碼（architecture.md 5.4），也是降級事件記錄的題目名稱。 */
     public static final String ANSWERABLE = "answerable";
@@ -58,7 +64,7 @@ public class JevConverter {
     }
 
     /**
-     * 組出 Jev 請求。描述與其他欄位缺漏時送 null。
+     * 組出 Jev 請求。描述與其他欄位缺漏時送 null；只有 score 題帶 {@code criteria} 陣列。
      */
     public Map<String, Object> toRequest(String model, String title, String description, String priority,
                                          String category) {
@@ -73,6 +79,9 @@ public class JevConverter {
             Map<String, Object> spec = new LinkedHashMap<>();
             spec.put("type", question.valueType().wireName());
             spec.put("instructions", question.instructions());
+            if (question.valueType() == JevQuestion.JevValueType.SCORE) {
+                spec.put("criteria", question.criteria());
+            }
             questions.put(question.wireName(), spec);
         }
 
@@ -84,7 +93,7 @@ public class JevConverter {
     }
 
     /**
-     * 組出問答把關（Jev (c)）的請求（architecture.md 5.4，格式同 5.2 的概念格式）：只有 {@code answerable} 一題，
+     * 組出問答把關（Jev (c)）的請求（architecture.md 5.4，格式同 5.2）：只有 {@code answerable} 一題，
      * 題型 {@code noul}。{@code state} 帶使用者問題與全部檢索結果，每筆的 {@code content} 最多
      * {@value #MAX_EVIDENCE_CONTENT_CHARS} 字（以 Unicode 字元計，不會切在代理對中間）；title 或 content 為 null
      * 時送空字串。實測後若欄位命名不同，只改這個方法與 {@link #parseAnswerable}。
@@ -215,8 +224,19 @@ public class JevConverter {
                     : Read.ok(number);
             case SCORE -> number.compareTo(SCORE_MIN) < 0 || number.compareTo(SCORE_MAX) > 0
                     ? Read.failed(JevFailureType.OUT_OF_RANGE)
-                    : Read.ok(number.setScale(SCORE_SCALE, RoundingMode.HALF_UP));
+                    : Read.ok(toTicketScore(number));
         };
+    }
+
+    /**
+     * 已通過範圍檢查的 Jev 原值（0～4）換算為 1.00～5.00。偏移量是整數，先捨入再加 1 與先加後捨入結果相同；
+     * 先捨入是為了避免 {@code 1e-999999999} 這類極端指數在相加時展開成巨大的位數。
+     */
+    private static BigDecimal toTicketScore(BigDecimal raw) {
+        BigDecimal rounded = raw.compareTo(SCORE_ROUNDS_TO_ZERO_BELOW) < 0
+                ? BigDecimal.ZERO.setScale(SCORE_SCALE)
+                : raw.setScale(SCORE_SCALE, RoundingMode.HALF_UP);
+        return rounded.add(SCORE_OFFSET);
     }
 
     /** 回應的 answers 節點（缺漏或 null 時為 null）；整份回應不合法時 failure 不為 null。 */

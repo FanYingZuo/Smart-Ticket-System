@@ -42,9 +42,9 @@ class JevAssessmentFlowTest {
     private static final String JEV_OK = "{\"answers\":{"
             + "\"needs_escalation\":{\"type\":\"noul\",\"noul\":0.7},"
             + "\"security_incident\":{\"type\":\"noul\",\"noul\":0.69},"
-            + "\"difficulty\":{\"type\":\"score\",\"score\":3},"
-            + "\"urgency\":{\"type\":\"score\",\"score\":4.005},"
-            + "\"impact\":{\"type\":\"score\",\"score\":5}},"
+            + "\"difficulty\":{\"type\":\"score\",\"score\":2},"
+            + "\"urgency\":{\"type\":\"score\",\"score\":3.005},"
+            + "\"impact\":{\"type\":\"score\",\"score\":4}},"
             + "\"usage\":{\"input_tokens\":260}}";
 
     private final ObjectMapper mapper = new ObjectMapper();
@@ -148,11 +148,18 @@ class JevAssessmentFlowTest {
         assertThat(request.get("state").get("category").asText()).isEqualTo("NETWORK");
         assertThat(request.get("questions").fieldNames()).toIterable().containsExactlyInAnyOrder(
                 "needs_escalation", "security_incident", "difficulty", "urgency", "impact");
+        // score 題帶五級的 criteria 陣列，noul 題不帶
+        for (String name : List.of("difficulty", "urgency", "impact")) {
+            assertThat(request.get("questions").get(name).get("criteria").isArray()).isTrue();
+            assertThat(request.get("questions").get(name).get("criteria")).hasSize(5);
+        }
+        assertThat(request.get("questions").get("needs_escalation").has("criteria")).isFalse();
+        assertThat(request.get("questions").get("security_incident").has("criteria")).isFalse();
 
         assertThat(result.needsEscalation()).isTrue();
         assertThat(result.securityIncident()).isFalse();
         assertThat(result.difficultyScore()).isEqualByComparingTo("3.00");
-        // 4.005 以 HALF_UP 取兩位小數
+        // 原值 3.005 加 1 後以 HALF_UP 取兩位小數
         assertThat(result.urgencyScore().toPlainString()).isEqualTo("4.01");
         assertThat(result.impactScore()).isEqualByComparingTo("5.00");
         assertThat(logs.events()).isEmpty();
@@ -203,7 +210,7 @@ class JevAssessmentFlowTest {
     /** 只有一題不合法：其餘照常，只多一筆降級事件。 */
     @Test
     void oneBadQuestion_onlyThatItemIsNull() {
-        responseBody = JEV_OK.replace("\"score\":5}", "\"score\":9}");
+        responseBody = JEV_OK.replace("\"score\":4}", "\"score\":9}");
 
         JevAssessment result = service(FAKE_KEY, Duration.ofSeconds(5)).assess(TICKET);
 

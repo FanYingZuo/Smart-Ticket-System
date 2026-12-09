@@ -438,7 +438,7 @@
   4. ticket-service 消費結果訊息，寫入 `tickets` 的標記與分數欄位（8.1）。
 - **寫入規則**：結果寫入只更新 Jev 欄位，不經狀態機、不寫轉移歷程、不遞增 `version`，避免與使用者的狀態轉移互相造成樂觀鎖衝突。找不到工單時丟棄訊息並記 `WARN`。重複收到同一張工單的結果時直接覆寫（結果相同，冪等）。
 - **服務間身分**：兩段都經 RabbitMQ，ai-assist-service 不需要呼叫 ticket-service 的 HTTP API，因此 Jev 不需要服務帳號或新角色。建單分類使用的服務帳號另見 4.1。訊息帶 `X-Request-Id` header，沿用建單請求的 request id（4.2）。
-- **訊息格式（2026-12-04 定案）**：JSON 欄位名稱使用 camelCase，與 9.1 的回應欄位一致。分數原樣送出 Jev 的 1～5 刻度（2026-12-09 定案，不做換算；超出 1～5 或缺漏者為 `null`）。ticket-service 收到超出 1.00～5.00 的分數時，該項存 `NULL` 並記 `WARN`，其餘欄位照常寫入。
+- **訊息格式（2026-12-04 定案）**：JSON 欄位名稱使用 camelCase，與 9.1 的回應欄位一致。分數以 1～5 刻度送出：Jev 原值為 0～4，加 1 換算（2026-12-10 定案，取代 2026-12-09「不做換算」）；原值超出 0～4 或缺漏者為 `null`。ticket-service 收到超出 1.00～5.00 的分數時，該項存 `NULL` 並記 `WARN`，其餘欄位照常寫入。
 - **事件 id 與欄位（2026-12-04 定案）**：兩種訊息比照狀態轉移事件，各帶自己的 `eventId`（UUID），同時設為 AMQP `messageId`；兩者以 `X-Request-Id` header 串接。
   - 「工單已建立」：`eventId`、`ticketId`、`title`、`description`、`priority`、`category`、`requestId`。
   - 「Jev 判斷結果」：`eventId`、`ticketId`、`needsEscalation`、`securityIncident`、`difficultyScore`、`urgencyScore`、`impactScore`；判斷失敗的項目為 `null`。
@@ -455,7 +455,7 @@
   - 已知限制：「工單已建立」事件發布失敗時，該工單不會有標記與分數（清單排序排在最後），不另做補判斷。
 - **日誌**：事件與結果訊息含工單內容，log 只記工單 id、事件 id 與失敗類型，不記 title、description 與 Jev 回傳原文（4.2）。
 - **實作方式（Jev (b)，2026-12-07 定案）：**
-  - 實際格式尚未實測，Jev (b)(c) 先依下方的「Request 結構」「Response 結構」（概念）實作。組請求與解析回應集中在一個轉換類別，實測後只改該類別與本節。
+  - Jev (b)(c) 依下方的「Request 結構」「Response 結構」實作（格式已於 2026-12-10 以真實呼叫確認）。組請求與解析回應集中在 `JevConverter`、`JevQuestion`，格式變動時只改這兩個類別與本節。
   - 設定：
     - `JEV_API_KEY`：未設定時不呼叫 Jev，五項都送 `null`，並記降級事件（失敗類型 `NOT_CONFIGURED`）。
     - `ai.jev.url`：預設 `https://api.typesafe.ai/v1/systemone`。
@@ -464,7 +464,7 @@
     - 模型名稱 `jev-latest`，寫在設定檔。
   - 解析規則：
     - `noul` 須為 0～1 的數值。
-    - `score` 須為 1～5 的數值，四捨五入為兩位小數後送出；ticket-service 以相同規則再檢查一次（docs/log.md #33）。
+    - `score` 題：Jev 回傳的刻度由 0 起算（5 個等級為 0～4），原值須為 0～4 的數值；加 1 換算為 1～5，再四捨五入為兩位小數後送出（2026-12-10 定案）。ticket-service 以 1～5 的規則再檢查一次（docs/log.md #33）。
     - 題目缺漏、型別不符、超出範圍：該項為 `null`，並記一筆降級事件（題目與失敗類型）。
   - 降級事件：ai-assist-service 以 WARN 加重要標記寫入重要層（4.2）。內容只有工單 id、事件 id、題目與失敗類型。
   - 消費：
@@ -473,7 +473,7 @@
     - 結果訊息用新的 `eventId`（UUID，同時設為 messageId）；`X-Request-Id` 沿用「工單已建立」事件的 request id。
     - ai-assist-service 比照 ticket-service，不 `depends_on` rabbitmq，在背景重新連線。
   - 測試：Jev 以本機假伺服器替代，不需要金鑰。
-- **Request 結構（概念，實際格式待實測，見第 7 節）：**
+- **Request 結構（`noul`、`score` 的格式已於 2026-12-10 以真實呼叫確認；`score` 題必須帶 `criteria` 陣列，依序為 5.3 的 1～5 級說明，缺少時 Jev 對整個請求回 422）：**
   ```json
   {
     "model": "jev-latest",
@@ -481,21 +481,21 @@
     "questions": {
       "needs_escalation":  { "type": "noul", "instructions": "是否需要主管立即介入" },
       "security_incident": { "type": "noul", "instructions": "是否疑似資安事件（帳號遭盜用、釣魚、惡意程式等）" },
-      "difficulty": { "type": "score", "instructions": "處理難度，依 5.3 的五級定義" },
-      "urgency":    { "type": "score", "instructions": "緊急程度，依 5.3 的五級定義" },
-      "impact":     { "type": "score", "instructions": "影響範圍，依 5.3 的五級定義" }
+      "difficulty": { "type": "score", "instructions": "處理難度", "criteria": ["照標準步驟即可完成", "需要簡單排查", "需要分析多個可能原因", "需要跨系統或跨組合作", "原因不明或需要外部廠商支援"] },
+      "urgency":    { "type": "score", "instructions": "緊急程度", "criteria": ["可以之後再處理", "稍有不便，工作可繼續", "部分工作受阻", "重要工作受阻，替代方法有限", "工作完全停擺，不能等"] },
+      "impact":     { "type": "score", "instructions": "影響範圍", "criteria": ["只影響一人，有替代方法", "一人的工作受阻", "一個小組受影響", "一個部門受影響", "多個部門或全公司受影響"] }
     }
   }
   ```
-- **Response 結構（概念）：**
+- **Response 結構（`score` 由 0 起算，另有 `confidence`、`legend`、`probabilities` 等欄位，程式不使用）：**
   ```json
   {
     "answers": {
       "needs_escalation":  { "type": "noul", "noul": 0.12 },
       "security_incident": { "type": "noul", "noul": 0.81 },
-      "difficulty": { "type": "score", "score": 3 },
-      "urgency":    { "type": "score", "score": 4 },
-      "impact":     { "type": "score", "score": 2 }
+      "difficulty": { "type": "score", "score": 1.95 },
+      "urgency":    { "type": "score", "score": 3 },
+      "impact":     { "type": "score", "score": 0.4 }
     },
     "usage": { "input_tokens": 260 }
   }
@@ -516,7 +516,7 @@
 | 5 | 原因不明或需要外部廠商支援 | 工作完全停擺，不能等 | 多個部門或全公司受影響 |
 
 - **呼叫方式**：三題與 5.2 例外標記的兩題放在同一個請求。由 ai-assist-service 呼叫 Jev，結果經 RabbitMQ 交由 ticket-service 寫入工單（流程與寫入規則見 5.2、8.1）。
-- **分數格式**：儲存為 1.00～5.00，可帶小數。`Score` 題型的實際請求與回應格式尚未實測；若回傳刻度不是 1～5，依 5.2 訊息格式處理：不做換算（2026-12-09 定案），超出範圍者存 `null`。
+- **分數格式**：儲存為 1.00～5.00，可帶小數。2026-12-10 實測 `Score` 題型：Jev 回傳刻度由 0 起算（5 級為 0～4），因此加 1 換算為 1～5（取代 2026-12-09「不做換算」的定案，只適用於 ai-assist-service 解析 Jev 回應時）；Jev 原值超出 0～4 者存 `null`。
 - **用途**：只供顯示與工單清單排序，沒有分數的工單排在最後。分數不影響優先級、SLA、分派與通知；緊急程度不取代 P1～P3，影響範圍不取代主管介入判斷。
 - **可見範圍**：只有 `ENGINEER`、`ADMIN` 看得到分數（見 4.1）。
 - **失敗處理**：Jev 逾時、回傳錯誤，或某個分數缺漏、超出範圍時，該分數存 `NULL` 並記錄事件；不用規則推算分數，也不影響建單與分派。
@@ -1258,3 +1258,4 @@ ticket_sla_views                          -- CQRS 讀取模型，每張工單一
 | 2026-12-09 | RAG (d) 實作細節定案（5.1「相似歷史工單」、9.6）：TICKET 段落格式為 description 接「解法：」加 resolution（resolution 為 null 時省略）；兩者皆 null 時只刪舊向量、不寫入；`ticket.closed` 消費端對 title、eventId、ticketId 的欄位異常嚴格判為毒訊息（9.6） |
 | 2026-12-09 | Jev (b) 定案：分數原樣送出 1～5 刻度，不做換算（5.2、5.3）；compose 的 ai-assist-service 傳入選填的 `JEV_API_KEY`（10 節） |
 | 2026-12-10 | 架構文件 v2（使用者於 /dispatch 的選擇題授權）：<br>• 新增第 11 節「實作心得與踩雷」、第 12 節「資料一致性策略」、第 13 節「已知弱點與改進方向」；修訂紀錄由第 11 節改為第 14 節。<br>• 內容取材自既有規格與 docs/log.md 的實作與審查紀錄，只寫已發生或已定案的事，沒有新增規格、服務、資料表或依賴；推論與未實測的項目已標註。<br>• 連帶修正兩處不一致：4.2「查詢方式」的 find-log 涵蓋範圍改為五個服務；5.2「實作方式」的 `score` 敘述由「以 HALF_UP 換算為兩位小數」改為「四捨五入為兩位小數」，避免與「不做換算」字面衝突，意思不變。<br>• 2.1 的已知弱點指向 13.2；文件開頭的狀態與最後更新日期同步更新。 |
+| 2026-12-10 | Jev `score` 題實測修正（使用者授權）：<br>• 5.2：Request 加上 `criteria` 陣列（缺少時 Jev 回 422，整個請求失敗）；Response 的 `score` 由 0 起算。<br>• 5.2 解析規則與 5.3：`score` 原值 0～4，加 1 換算為 1～5，取代 2026-12-09「不做換算」的定案。 |

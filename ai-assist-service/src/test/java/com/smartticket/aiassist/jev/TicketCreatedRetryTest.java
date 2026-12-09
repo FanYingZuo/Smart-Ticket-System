@@ -39,9 +39,9 @@ class TicketCreatedRetryTest {
     private static final String JEV_OK = "{\"answers\":{"
             + "\"needs_escalation\":{\"type\":\"noul\",\"noul\":0.9},"
             + "\"security_incident\":{\"type\":\"noul\",\"noul\":0.2},"
-            + "\"difficulty\":{\"type\":\"score\",\"score\":3},"
-            + "\"urgency\":{\"type\":\"score\",\"score\":4},"
-            + "\"impact\":{\"type\":\"score\",\"score\":2}}}";
+            + "\"difficulty\":{\"type\":\"score\",\"score\":2},"
+            + "\"urgency\":{\"type\":\"score\",\"score\":3},"
+            + "\"impact\":{\"type\":\"score\",\"score\":1}}}";
 
     private final JevClient client = mock(JevClient.class);
     private final JevResultPublisher publisher = mock(JevResultPublisher.class);

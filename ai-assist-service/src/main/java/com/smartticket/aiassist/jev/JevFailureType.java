@@ -18,6 +18,6 @@ public enum JevFailureType {
     MISSING,
     /** 題型不符（例如 noul 給了字串） */
     TYPE_MISMATCH,
-    /** 數值超出範圍（noul 不在 0～1，score 不在 1～5） */
+    /** 數值超出範圍（noul 不在 0～1，score 的 Jev 原值不在 0～4） */
     OUT_OF_RANGE
 }

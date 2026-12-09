@@ -68,7 +68,7 @@ class JevAssessmentServiceTest {
 
     @Test
     void normalResult_mapsNoulByThresholdAndKeepsScores() {
-        when(client.call(any())).thenReturn(body("0.12", "0.81", "3", "4", "2"));
+        when(client.call(any())).thenReturn(body("0.12", "0.81", "2", "3", "1"));
 
         JevAssessment result = service("test-fake-key").assess(TICKET);
 
@@ -114,8 +114,8 @@ class JevAssessmentServiceTest {
     }
 
     @Test
-    void scoreBoundaries_oneAndFiveAreKept() {
-        when(client.call(any())).thenReturn(body("0.1", "0.1", "1", "5", "5"));
+    void scoreBoundaries_zeroAndFourBecomeOneAndFive() {
+        when(client.call(any())).thenReturn(body("0.1", "0.1", "0", "4", "4"));
 
         JevAssessment result = service("test-fake-key").assess(TICKET);
 
@@ -168,7 +168,7 @@ class JevAssessmentServiceTest {
     void missingQuestion_onlyThatItemIsNull_andOneDegradation() {
         when(client.call(any())).thenReturn(("{\"answers\":{\"needs_escalation\":{\"type\":\"noul\",\"noul\":0.9},"
                 + "\"security_incident\":{\"type\":\"noul\",\"noul\":0.1},"
-                + "\"difficulty\":{\"type\":\"score\",\"score\":3},\"urgency\":{\"type\":\"score\",\"score\":4}}}")
+                + "\"difficulty\":{\"type\":\"score\",\"score\":2},\"urgency\":{\"type\":\"score\",\"score\":3}}}")
                 .getBytes(StandardCharsets.UTF_8));
 
         JevAssessment result = service("test-fake-key").assess(TICKET);

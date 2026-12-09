@@ -6,8 +6,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /** 組請求與解析回應（architecture.md 5.2、6.3）：型別與範圍檢查、HALF_UP、缺漏與無法解析的回應。 */
 class JevConverterTest {
@@ -23,9 +26,9 @@ class JevConverterTest {
         Map<String, String> defaults = Map.of(
                 "needs_escalation", "{\"type\":\"noul\",\"noul\":0.12}",
                 "security_incident", "{\"type\":\"noul\",\"noul\":0.81}",
-                "difficulty", "{\"type\":\"score\",\"score\":3}",
-                "urgency", "{\"type\":\"score\",\"score\":4}",
-                "impact", "{\"type\":\"score\",\"score\":2}");
+                "difficulty", "{\"type\":\"score\",\"score\":2}",
+                "urgency", "{\"type\":\"score\",\"score\":3}",
+                "impact", "{\"type\":\"score\",\"score\":1}");
         StringBuilder sb = new StringBuilder("{\"answers\":{");
         boolean first = true;
         for (String key : defaults.keySet()) {
@@ -71,27 +74,35 @@ class JevConverterTest {
                 .containsEntry("instructions", "是否疑似資安事件（帳號遭盜用、釣魚、惡意程式等）");
     }
 
-    /** 分數題的 instructions 要寫出 architecture.md 5.3 的五級定義（Jev 看不到文件，不能只寫「依 5.3」）。 */
+    /** 分數題的 instructions 只寫主題；architecture.md 5.3 的五級說明依序放在 criteria 陣列。 */
     @Test
-    void toRequest_scoreQuestionsSpellOutTheFiveLevelsOfSection53() {
+    void toRequest_scoreQuestionsCarryTheFiveLevelsOfSection53AsCriteria() {
         Map<String, Map<String, Object>> questions = questionsOf(
                 converter.toRequest("jev-latest", "標題", "描述", "P2", "NETWORK"));
 
-        assertThat((String) questions.get("difficulty").get("instructions")).startsWith("處理難度").contains(
-                "1 級：照標準步驟即可完成", "2 級：需要簡單排查", "3 級：需要分析多個可能原因",
-                "4 級：需要跨系統或跨組合作", "5 級：原因不明或需要外部廠商支援");
-        assertThat((String) questions.get("urgency").get("instructions")).startsWith("緊急程度").contains(
-                "1 級：可以之後再處理", "2 級：稍有不便，工作可繼續", "3 級：部分工作受阻",
-                "4 級：重要工作受阻，替代方法有限", "5 級：工作完全停擺，不能等");
-        assertThat((String) questions.get("impact").get("instructions")).startsWith("影響範圍").contains(
-                "1 級：只影響一人，有替代方法", "2 級：一人的工作受阻", "3 級：一個小組受影響",
-                "4 級：一個部門受影響", "5 級：多個部門或全公司受影響");
-        assertThat((String) questions.get("difficulty").get("instructions")).doesNotContain("5.3");
+        assertThat(questions.get("difficulty")).containsEntry("instructions", "處理難度").containsEntry("criteria",
+                List.of("照標準步驟即可完成", "需要簡單排查", "需要分析多個可能原因", "需要跨系統或跨組合作",
+                        "原因不明或需要外部廠商支援"));
+        assertThat(questions.get("urgency")).containsEntry("instructions", "緊急程度").containsEntry("criteria",
+                List.of("可以之後再處理", "稍有不便，工作可繼續", "部分工作受阻", "重要工作受阻，替代方法有限",
+                        "工作完全停擺，不能等"));
+        assertThat(questions.get("impact")).containsEntry("instructions", "影響範圍").containsEntry("criteria",
+                List.of("只影響一人，有替代方法", "一人的工作受阻", "一個小組受影響", "一個部門受影響",
+                        "多個部門或全公司受影響"));
+    }
+
+    @Test
+    void toRequest_noulQuestionsHaveNoCriteria() {
+        Map<String, Map<String, Object>> questions = questionsOf(
+                converter.toRequest("jev-latest", "標題", "描述", "P2", "NETWORK"));
+
+        assertThat(questions.get("needs_escalation")).doesNotContainKey("criteria");
+        assertThat(questions.get("security_incident")).doesNotContainKey("criteria");
     }
 
     /** 請求序列化後是 JSON，五題都帶 type 與 instructions，欄位名稱與 5.2 相同。 */
     @Test
-    void toRequest_serializesToTheConceptShapeOfSection52() throws Exception {
+    void toRequest_serializesToTheShapeOfSection52() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
 
         JsonNode json = mapper.readTree(mapper.writeValueAsBytes(
@@ -103,8 +114,14 @@ class JevConverterTest {
                 .containsExactly("title", "description", "priority", "category");
         assertThat(json.get("questions").size()).isEqualTo(5);
         json.get("questions").forEach(question -> {
-            assertThat(question.fieldNames()).toIterable().containsExactly("type", "instructions");
             assertThat(question.get("instructions").asText()).isNotBlank();
+            if (question.get("type").asText().equals("score")) {
+                assertThat(question.fieldNames()).toIterable().containsExactly("type", "instructions", "criteria");
+                assertThat(question.get("criteria").isArray()).isTrue();
+                assertThat(question.get("criteria")).hasSize(5).allMatch(JsonNode::isTextual);
+            } else {
+                assertThat(question.fieldNames()).toIterable().containsExactly("type", "instructions");
+            }
         });
     }
 
@@ -240,41 +257,34 @@ class JevConverterTest {
                 Map.entry(JevQuestion.NEEDS_ESCALATION, JevFailureType.OUT_OF_RANGE));
     }
 
-    @Test
-    void parse_scoreBoundaries_oneAndFiveAreAcceptedAndShownAsTwoDecimals() {
-        JevAnswers low = converter.parse(json(answers(Map.of("difficulty", "{\"type\":\"score\",\"score\":1}"))));
-        JevAnswers high = converter.parse(json(answers(Map.of("urgency", "{\"type\":\"score\",\"score\":5}"))));
+    /** Jev 由 0 起算：加 1 換算為 1～5，兩位小數。 */
+    @ParameterizedTest
+    @CsvSource({"0,1.00", "4,5.00", "1.95,2.95", "0.0,1.00", "4.000,5.00"})
+    void parse_scoreIsShiftedByOneAndShownAsTwoDecimals(String raw, String expected) {
+        JevAnswers answers = converter.parse(json(answers(Map.of("difficulty",
+                "{\"type\":\"score\",\"score\":" + raw + "}"))));
 
-        assertThat(low.value(JevQuestion.DIFFICULTY).toPlainString()).isEqualTo("1.00");
-        assertThat(high.value(JevQuestion.URGENCY).toPlainString()).isEqualTo("5.00");
+        assertThat(answers.failures()).isEmpty();
+        assertThat(answers.value(JevQuestion.DIFFICULTY).toPlainString()).isEqualTo(expected);
     }
 
-    @Test
-    void parse_scoreOutOfRange_isOutOfRange() {
-        JevAnswers below = converter.parse(json(answers(Map.of("difficulty", "{\"type\":\"score\",\"score\":0.99}"))));
-        JevAnswers above = converter.parse(json(answers(Map.of("urgency", "{\"type\":\"score\",\"score\":5.01}"))));
-
-        assertThat(below.failures()).containsExactly(Map.entry(JevQuestion.DIFFICULTY, JevFailureType.OUT_OF_RANGE));
-        assertThat(above.failures()).containsExactly(Map.entry(JevQuestion.URGENCY, JevFailureType.OUT_OF_RANGE));
-    }
-
-    /** 範圍檢查以 Jev 原值為準：5.004 超過 5，即使四捨五入後會是 5.00 也視為超出範圍（2026-12-09 決定）。 */
-    @Test
-    void parse_scoreJustAboveFive_isOutOfRangeBeforeRounding() {
-        JevAnswers answers = converter.parse(json(answers(Map.of("urgency", "{\"type\":\"score\",\"score\":5.004}"))));
+    /** 範圍檢查以 Jev 原值（0～4）為準，在捨入之前：4.004 捨入後雖為 4.00，仍視為超出範圍。 */
+    @ParameterizedTest
+    @CsvSource({"-0.01", "4.01", "-0.001", "4.004", "5"})
+    void parse_scoreOutsideZeroToFour_isOutOfRange(String raw) {
+        JevAnswers answers = converter.parse(json(answers(Map.of("urgency",
+                "{\"type\":\"score\",\"score\":" + raw + "}"))));
 
         assertThat(answers.failures()).containsExactly(Map.entry(JevQuestion.URGENCY, JevFailureType.OUT_OF_RANGE));
     }
 
-    @Test
-    void parse_scoreRoundsHalfUpToTwoDecimals() {
-        JevAnswers up = converter.parse(json(answers(Map.of("difficulty", "{\"type\":\"score\",\"score\":3.005}"))));
-        JevAnswers down = converter.parse(json(answers(Map.of("difficulty", "{\"type\":\"score\",\"score\":3.004}"))));
-        JevAnswers halfUp = converter.parse(json(answers(Map.of("urgency", "{\"type\":\"score\",\"score\":2.345}"))));
+    @ParameterizedTest
+    @CsvSource({"2.005,3.01", "2.004,3.00", "1.345,2.35", "0.005,1.01", "0.0049,1.00", "1e-999999999,1.00"})
+    void parse_scoreRoundsHalfUpToTwoDecimals(String raw, String expected) {
+        JevAnswers answers = converter.parse(json(answers(Map.of("difficulty",
+                "{\"type\":\"score\",\"score\":" + raw + "}"))));
 
-        assertThat(up.value(JevQuestion.DIFFICULTY).toPlainString()).isEqualTo("3.01");
-        assertThat(down.value(JevQuestion.DIFFICULTY).toPlainString()).isEqualTo("3.00");
-        assertThat(halfUp.value(JevQuestion.URGENCY).toPlainString()).isEqualTo("2.35");
+        assertThat(answers.value(JevQuestion.DIFFICULTY).toPlainString()).isEqualTo(expected);
     }
 
     @Test
@@ -331,7 +341,7 @@ class JevConverterTest {
         JevAnswers answers = converter.parse(json(answers(Map.of(
                 "needs_escalation", "{\"type\":\"noul\",\"noul\":1e999999999}",
                 "difficulty", "{\"type\":\"score\",\"score\":-1e999999999}",
-                "urgency", "{\"type\":\"score\",\"score\":1e-999999999}"))));
+                "urgency", "{\"type\":\"score\",\"score\":1e999999999}"))));
 
         assertThat(answers.value(JevQuestion.NEEDS_ESCALATION)).isNull();
         assertThat(answers.value(JevQuestion.DIFFICULTY)).isNull();
