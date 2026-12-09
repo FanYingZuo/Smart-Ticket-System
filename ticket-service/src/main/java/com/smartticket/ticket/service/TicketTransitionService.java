@@ -34,8 +34,11 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class TicketTransitionService {
 
-    /** 重開期限：日曆時間 168 小時，含週末（architecture.md 3.2）。 */
-    private static final Duration REOPEN_WINDOW = Duration.ofHours(168);
+    /**
+     * 重開期限：日曆時間 168 小時，含週末（architecture.md 3.2）。
+     * 7 天自動結案（{@link ResolvedTicketAutoCloser}）的到期判定共用本常數，單一來源，兩者的邊界才會一致。
+     */
+    static final Duration REOPEN_WINDOW = Duration.ofHours(168);
 
     private final TicketRepository ticketRepository;
     private final StatusTransitionRepository statusTransitionRepository;
@@ -65,7 +68,8 @@ public class TicketTransitionService {
     /**
      * 不檢查使用者權限的轉移，只供不代表任何使用者的系統動作使用（操作者記 SYSTEM，architecture.md 9.3）。
      * 刻意維持 package-private，service 套件以外（包含 Controller）無法呼叫；使用者的操作一律走
-     * {@link #transitionByUser}。目前尚無系統動作呼叫本方法。
+     * {@link #transitionByUser}。目前的呼叫端為自動分派（{@link AutoAssignmentService}）與
+     * 7 天自動結案（{@link ResolvedTicketAutoCloser}）。
      *
      * @param reason    轉移原因，可為 null
      * @param changedBy 操作者，由呼叫端決定

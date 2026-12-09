@@ -198,6 +198,19 @@ class RabbitTicketEventPublisherTest {
         assertThat(captor.getValue().getMessageProperties().getHeaders()).doesNotContainKey("X-Request-Id");
     }
 
+    /** 7 天自動結案沒有請求，結案事件的 requestId 為 null：JSON 為 null，且 AMQP 不帶 X-Request-Id（architecture.md 9.6）。 */
+    @Test
+    void closedEvent_withoutRequestId_omitsHeader_andSendsNullRequestId() throws IOException {
+        publisher.publish(new TicketClosedEvent("5e6f7a8b-1111-4222-8333-444455556677", 7L, "螢幕無法顯示", "開機後黑屏",
+                "NETWORK", Priority.P2, "已更換螢幕排線", LocalDateTime.of(2026, 12, 8, 10, 0, 0), null));
+
+        ArgumentCaptor<Message> captor = ArgumentCaptor.forClass(Message.class);
+        verify(rabbitTemplate).send(eq("ticket.events"), eq("ticket.closed"), captor.capture());
+        Message message = captor.getValue();
+        assertThat(message.getMessageProperties().getHeaders()).doesNotContainKey("X-Request-Id");
+        assertThat(objectMapper.readTree(message.getBody()).get("requestId").isNull()).isTrue();
+    }
+
     @Test
     void brokerFailure_propagatesToCaller() {
         doThrow(new AmqpConnectException(new java.net.ConnectException("refused")))

@@ -89,6 +89,11 @@ ticket:
       holidays: []
       # 補班日：落在週末但照常上班，按 09:00–18:00 計算（須為週六或週日）
       makeup-workdays: []
+  auto-close:
+    # 7 天自動結案（architecture.md 3.2）：每隔這段時間掃描一次，把 Resolved 超過 168 小時的工單轉為 Closed。
+    # 第一次掃描在啟動後一個間隔才執行。必須大於 0，否則啟動失敗；修改後須重啟 ticket-service 才生效。
+    # 可寫 ISO-8601（PT10M）或簡寫（10m）。
+    interval: PT10M
   assignment:
     # 規則式自動分派（architecture.md 3.4），建單時於同一交易內執行。修改後須重啟 ticket-service 才生效。
     # 以下為範例（假的組別與工程師 ID），實際名單由維護者填入；engineer_id 須與 Keycloak 使用者屬性一致。

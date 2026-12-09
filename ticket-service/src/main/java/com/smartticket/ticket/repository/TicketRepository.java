@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 
 public interface TicketRepository extends JpaRepository<Ticket, Long>, JpaSpecificationExecutor<Ticket> {
@@ -27,6 +28,25 @@ public interface TicketRepository extends JpaRepository<Ticket, Long>, JpaSpecif
     List<Ticket> findByStatusOrderByCreatedAtAscIdAsc(TicketStatus status);
 
     long countByAssigneeIdAndStatusIn(Long assigneeId, java.util.Collection<TicketStatus> statuses);
+
+    /**
+     * 7 天自動結案的候選工單 id（architecture.md 3.2）：目前為 RESOLVED，且歷程中「最近一次轉為 RESOLVED」的時間
+     * 嚴格早於 {@code cutoff}（剛好等於 cutoff 的不選）。依該 Resolved 時間由舊到新，同時間依 id。
+     * <p>
+     * 只取 id，不載入工單內容（含 TEXT 欄位）；轉移時由 Service 在自己的交易內重新讀取。
+     * 歷程中有多筆 RESOLVED（重開後再次 Resolved）時取最大的 changed_at。
+     * RESOLVED 但歷程中沒有任何轉為 RESOLVED 的紀錄（資料不一致）不會被選中。
+     * 只用 JPQL 與標準聚合，H2 與 MySQL 通用。
+     *
+     * @param cutoff 現在時間減去重開期限；changed_at 小於它即已超過期限
+     */
+    @Query("SELECT t.id FROM Ticket t JOIN t.statusTransitions h "
+            + "WHERE t.status = com.smartticket.ticket.entity.TicketStatus.RESOLVED "
+            + "AND h.toStatus = com.smartticket.ticket.entity.TicketStatus.RESOLVED "
+            + "GROUP BY t.id "
+            + "HAVING MAX(h.changedAt) < :cutoff "
+            + "ORDER BY MAX(h.changedAt) ASC, t.id ASC")
+    List<Long> findAutoCloseCandidateIds(@Param("cutoff") LocalDateTime cutoff);
 
     /**
      * 寫入 Jev 判斷結果（architecture.md 5.2、8.1）：以單一更新查詢只更新五個 Jev 欄位，null 照寫為 NULL（覆寫）。

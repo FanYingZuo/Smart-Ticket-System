@@ -4,6 +4,47 @@
 
 ---
 
+## 2026-12-09（三）討論記錄 #48
+
+**本次完成（/dispatch）：7 天自動結案（ticket-service）**
+- 依 architecture.md 3.2 實作，規格沒有缺口，未向使用者提問，`docs/architecture.md` 未修改。
+- 新增：
+  - `service/ResolvedTicketAutoCloser`：`closeExpiredResolved()` 為單次掃描（可用固定 `Clock` 直接呼叫），`runScheduled()` 為排程入口，接住所有 `RuntimeException`，只記 ERROR 與例外類型。
+  - `autoclose/AutoCloseProperties`（`ticket.auto-close.interval`，`Duration`，預設 `PT10M`，0 或負值啟動即失敗）、`autoclose/AutoCloseConfig`（`@EnableScheduling` 加 `SchedulingConfigurer`）。
+  - `TicketRepository.findAutoCloseCandidateIds(cutoff)`：JPQL `JOIN` 歷程、`GROUP BY t.id HAVING MAX(changedAt) < :cutoff ORDER BY MAX(changedAt), t.id`，只取 id；Resolved 時間取歷程中最近一次轉為 RESOLVED。
+- 沿用既有 `TicketTransitionService.transitionWithoutPermissionCheck`（原本就預留給系統動作），停表、SLA、歷程與兩則事件都由既有 `apply` 處理，沒有複製轉移邏輯。`changed_by` 沿用 `AutoAssignmentService.SYSTEM`，`reason` 為「Resolved 超過 7 天自動結案」。
+- `TicketTransitionService.REOPEN_WINDOW` 由 private 改為 package-private，自動結案與重開共用同一個 168 小時常數（單一來源）；轉移與重開邏輯未變（reviewer 以 diff 確認只有可見度與 javadoc）。
+- 邊界：Resolved 後剛好 168 小時不關閉，多 1 微秒才關閉，與重開期限在同一瞬間互補（有測試）。implementer 做了變異驗證（`<` 改 `<=` 有 5 個測試失敗，`MAX` 改 `MIN` 有 2 個失敗，皆已還原；reviewer 確認目前程式碼為嚴格小於與 MAX）。
+- 事件：沒有 HTTP 請求，因此 MDC 沒有 request id，`ticket.status.changed` 與 `ticket.closed` 的 `requestId` 為 null、AMQP 不帶 `X-Request-Id`；各發布一次、提交後才發布（測試以另一條連線證明）。
+- log：每次掃描有候選才記一行 INFO（待結案與成功張數）；單張失敗記 ERROR（工單 id 與例外類型，不含堆疊、例外原文與工單內容）。
+- 測試：50 個新測試（ticket-service 1059 → 1109）。
+  - 邊界與最近一次 Resolved、排序、單張失敗以 H2 CHECK 約束讓 commit 時失敗並證明只回滾該張（同時證明 package-private 的 `@Transactional` 經代理確實生效）、使用者重開與自動結案的樂觀鎖衝突只有一方成功、`runScheduled` 不丟例外、排程確實觸發且無固定 sleep、屬性驗證。
+  - `AutoCloseScheduledRunTest` 用專屬 H2 加 `@DirtiesContext(AFTER_CLASS)`，避免 50 毫秒的高頻排程掃到共用 `testdb`。
+- 自行決定（規格沒寫，總管或 implementer 決定，reviewer 接受）：
+  - 用 `SchedulingConfigurer` 取代 `@Scheduled`：後者的 `fixedDelayString` 只收 ISO-8601 或毫秒，不收 `10m` 簡寫，也無法在綁定階段驗證。
+  - 固定延遲（上一輪結束後再等一個間隔），不會重疊；第一次執行延後一個間隔（initialDelay = interval），不新增 enabled 屬性，使既有測試不被新排程干擾。
+  - 屬性與排程設定放新套件 `autoclose`，掃描與轉移呼叫放 `service`（才能呼叫 package-private 方法）。
+  - RESOLVED 卻沒有任何「轉為 RESOLVED」歷程（資料不一致）的工單，查詢不會選中，也不記 log。重開路徑對同樣情況會丟 `TicketDataInconsistencyException`；規格未定義，維持靜默略過。
+  - 掃描後、處理前使用者先把工單結案（變成非法轉移）：依規格只記 ERROR 並繼續，不另做靜默略過。
+  - 不做批次上限、分頁；只考慮單一實例，沒有分散式鎖（已寫在類別註解）。
+- reviewer：無阻擋項目；建議項目均保留不改：
+  - ERROR 可再附 `BusinessException` 的 `errorCode`（自訂代碼不含敏感資料，可分辨 `INVALID_STATUS_TRANSITION` 與 `TICKET_NOT_FOUND`），不附也不違規。
+  - 所有共用 `testdb` 的 `@SpringBootTest` context 現在都帶有 PT10M 的真實排程，context 快取期間若超過 10 分鐘就可能背景觸發；目前 ticket-service 測試總時間約 140 秒，不會發生，套件大幅變長時需留意。
+  - 真實 MySQL 上，使用者重開與自動結案同時進行時可能是死鎖而不是樂觀鎖失敗；自動結案端接住所有 `RuntimeException`，「不會兩者都成功」仍成立；使用者端的行為與既有的並行轉移相同，不是本次引入。
+  - 測試以 H2 專屬 DDL（`ALTER TABLE ... CHECK`）製造單張失敗，只在測試與 `try/finally` 內，測試環境本來就是 H2，可接受。
+- tester：`mvn -q verify`，EXIT=0，約 7 分 22 秒。ticket 1109、kb 262、notification 64、ai-assist 233、dashboard 160，皆 0 failures、0 errors、0 skipped。JaCoCo 行覆蓋率：ticket 97.38%、kb 93.75%、notification 84.14%、ai-assist 93.87%、dashboard 95.20%，皆高於 0.40。LogFileTest、ModelFailureLogTest 與新增的排程測試都沒有偶發失敗。
+  - 更正（影響 #47）：tester 發現 ai-assist 的 3 個 Skipped 是舊報告檔，不是 verify 的結果；#47 對應那一行已修正。
+
+**未決事項：**
+- 候選查詢只在 H2 驗證，MySQL 上是否合法只靠靜態判斷（標準 `JOIN / GROUP BY t.id / HAVING MAX / ORDER BY MAX`，符合 `ONLY_FULL_GROUP_BY`）；【人工】Compose 驗收時請在真實 MySQL 上觀察一次（例如把一張 Resolved 工單的歷程時間改到 8 天前，等排程或重啟後 10 分鐘看是否變為 Closed）。
+- 持續失敗的工單（例如資料不一致）每個間隔會記一次 ERROR，沒有退避；這是規格「下次排程再試」的直接結果。
+- `ticket.auto-close.interval` 尚未列入 README 的設定說明，留給「README 定稿」。
+- 自動結案之後 `ticket.closed` 才有系統動作的觸發路徑；RAG (d) 上線前已結案的工單不補收（沿 #46，已知限制）。
+- 第一次排程在服務啟動後 10 分鐘才執行；服務停機期間到期的工單，重啟後最多等一個間隔才會被結案。
+- `.env.example` 仍為使用者自己的修改，未納入本次 commit（沿 #47：請手動加 `JEV_API_KEY=` 假值行）。
+
+---
+
 ## 2026-12-09（三）討論記錄 #47
 
 **本次完成（/dispatch）：Jev (b) ai-assist-service 端**
@@ -38,7 +79,7 @@
   - 修法：每次讀取前先對 `System.out` 寫一次空內容，強制快取失效（新增 `latest(output)`）。斷言內容未放寬或刪除（reviewer 以 diff 確認只有兩處改動）。
   - 這是 `bc66599`「ModelFailureLogTest 改為條件式等待」之後同一個測試的第二次穩定性修正。
 - reviewer：無阻擋項目；3 項建議（`ModelFailureLogTest` 獨立 commit、偏離與毒訊息規則補記、降級事件筆數）均已處理或記錄在上。
-- tester：`mvn -q verify`，EXIT=0。ticket 1059、kb 262、notification 64、ai-assist 236（3 項 `TicketTriageServiceOpenAiIT` 因沒有 `OPENAI_API_KEY` 而 Skipped，屬預期）、dashboard 160，皆 0 failures、0 errors。JaCoCo 行覆蓋率：ticket 97.46%、kb 93.75%、notification 84.14%、ai-assist 94.01%、dashboard 95.20%，皆高於 0.40。`docker compose config -q` EXIT=0，ai-assist-service 區塊解析後含 `RABBITMQ_HOST`、`RABBITMQ_PASSWORD`、`JEV_API_KEY`。
+- tester：`mvn -q verify`，EXIT=0。ticket 1059、kb 262、notification 64、ai-assist 233（更正：原寫「236 項、3 項 Skipped」有誤，那 3 項是 `target/surefire-reports` 中先前單獨執行 `TicketTriageServiceOpenAiIT` 留下的舊報告；該 `*IT` 不在 surefire 預設的 include 規則內，`mvn verify` 不會執行，見 #48 tester）、dashboard 160，皆 0 failures、0 errors。JaCoCo 行覆蓋率：ticket 97.46%、kb 93.75%、notification 84.14%、ai-assist 94.01%、dashboard 95.20%，皆高於 0.40。`docker compose config -q` EXIT=0，ai-assist-service 區塊解析後含 `RABBITMQ_HOST`、`RABBITMQ_PASSWORD`、`JEV_API_KEY`。
 
 **未決事項：**
 - **使用者手動：** 在 `.env.example` 加入 `JEV_API_KEY=` 假值行（若尚未有；agent 無權讀寫 `.env*`，`.env.example` 目前是工作樹中已修改狀態，未納入本次任何 commit）。真實呼叫需要在 `.env` 設定 `JEV_API_KEY`，否則容器內為空字串，五項一律 null 並記 `NOT_CONFIGURED`。

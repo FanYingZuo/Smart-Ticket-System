@@ -166,7 +166,7 @@
   - 發布 `ticket.jev.result`。
   - 測試用假伺服器。派工前先告知使用者：真實呼叫需要 Jev API Key，派工本身不需要。
   - 規格見 architecture.md 5.2「實作方式」、5.3、6.3。
-- [ ] 7 天自動結案：
+- [x] 7 天自動結案：
   - 每 10 分鐘掃描 Resolved 超過 168 小時（嚴格大於）的工單，逐張以獨立交易轉為 Closed。
   - `changed_by` 為 `SYSTEM`，發布 `ticket.status.changed` 與 `ticket.closed`。
   - 時間以 `Clock` 測試。
