@@ -13,7 +13,7 @@
 - reviewer：程式與測試無阻擋；兩處 5.2 的舊敘述已由總管修正。
 
 **未決事項：**
-- 修正後的程式尚未對真實 Jev 實跑（需重建 ai-assist-service 容器後建一張工單，確認五個欄位有值）。準確率與逾時仍未實測，`progress.md`「Jev 真實呼叫實測」維持未勾選。
+- 已對真實 Jev 驗證（同日，重建容器後建工單 104，假的釣魚信情境）：`needs_escalation`、`security_incident` 皆 `true`，`difficulty_score` 3.92、`urgency_score` 4.15、`impact_score` 3.99，ai-assist-service 沒有降級或錯誤紀錄。這只確認格式與流程；準確率與逾時仍未實測，`progress.md`「Jev 真實呼叫實測」維持未勾選。
 - 授權範圍（5.2、5.3）以外仍有過時敘述，未修改，需使用者同意：architecture.md 5.4（「先依概念格式實作」）、第 7 節 Jev 實測項、11.6、13.2；README.md 的 Jev／OpenAI「未實測」敘述。
 - reviewer 建議補一個帶 `confidence`、`legend`、`probabilities` 的解析測試（程式忽略未知欄位），未做。
 
