@@ -67,7 +67,7 @@
 - [x] Jev (a) ticket-service 端：建單提交後發布「工單已建立」事件；消費「Jev 判斷結果」訊息，寫入三個分數與 `needs_escalation`、`security_incident`（不遞增 version、找不到工單記 WARN）；不需要 Jev API Key（見 architecture.md 5.2、8.1）
 - 未完成的 Chroma RAG (b)(c)(d)、Jev (b)(c) 於 2026-12-07 依新的順序移到下方兩個階段。
 
-## 里程碑二衝刺（12/7–12/10）（目前階段）
+## 里程碑二衝刺（12/7–12/10）
 
 - [ ] 【人工】在 `.env` 補上缺少的變數，讓 `docker compose up -d` 能啟動：
   - 目前缺 `NOTIFICATION_DB_PASSWORD`。
@@ -158,9 +158,9 @@
   - Swagger UI。
 - [ ] 【人工】12/10 23:59 前推送並打 tag `m2`：`git push origin main`、`git tag m2`、`git push origin m2`
 
-## 里程碑三（12/11–12/20）
+## 里程碑三（12/11–12/20）（目前階段）
 
-- [ ] Jev (b) ai-assist-service 端：
+- [x] Jev (b) ai-assist-service 端：
   - 消費 `ticket.created`，一次請求取得兩個標記與三個分數，型別與範圍檢查，門檻 0.7，逾時 10 秒。
   - 降級事件；未設定 `JEV_API_KEY` 時送出全 `null` 並記降級事件。
   - 發布 `ticket.jev.result`。

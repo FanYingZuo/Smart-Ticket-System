@@ -4,6 +4,53 @@
 
 ---
 
+## 2026-12-09（三）討論記錄 #47
+
+**本次完成（/dispatch）：Jev (b) ai-assist-service 端**
+- 本輪接手上一輪中斷的工作：上一輪 dispatch 已定案兩項決定並寫入 architecture.md（`docs/` 修改在程式檔之前），程式與測試草稿已在工作樹但未驗證、未審查、未收尾。本輪由 implementer 先逐項盤點草稿再補齊，之後才跑 tester 與 reviewer。
+- 已定案並寫入 architecture.md（上一輪，使用者決定）：
+  - 分數原樣送出 Jev 的 1～5 刻度，不做刻度換算；超出 1～5 或缺漏為 null（5.2、5.3）。5.2「實作方式」的「以 HALF_UP 換算為兩位小數」只指四捨五入。
+  - compose 的 ai-assist-service 以 `JEV_API_KEY: ${JEV_API_KEY:-}` 傳入（第 10 節）。
+  - progress.md 的「目前階段」由里程碑二衝刺移到里程碑三（里程碑二剩下的都是【人工】項目）。
+- ai-assist-service：
+  - 消費 `ticket.created`（佇列 `ai-assist.ticket-created`，死信 `ai-assist.ticket-created.dead` → `ai-assist.ticket-created.dlq`），重試 3 次（1s、2s、4s）後進死信；毒訊息直進死信；容器在 RabbitMQ 連不上或帳密被拒時只在背景重連（5 秒起、上限 60 秒），不影響啟動。
+  - 一個請求取得五題（兩個 `noul`、三個 `score`），`JevConverter` 為唯一知道 Jev 格式的類別；`noul` 範圍 0～1、`score` 範圍 1～5，先檢查原值再 HALF_UP 兩位小數；門檻 0.7（≥ 為 true）；逾時 10 秒、不重試、不跟隨 redirect。
+  - 未設定或空白的 `JEV_API_KEY`：不發任何 HTTP 請求，五項為 null，各記一筆 `NOT_CONFIGURED` 降級事件。
+  - 降級事件為 WARN 加重要標記，只含工單 id、事件 id、題目與失敗類型；測試以真實 logback 設定證明寫入 `important.log` 與 `general.log`，且不含 title、description、Jev 回傳原文與金鑰。
+  - 發布 `ticket.jev.result`：新的 `eventId`（同時為 messageId），`X-Request-Id` 先取 header、再取事件內 requestId、格式不合法就不帶。已對照 ticket-service 的 `JevResultHandler`、`JevResultService` 確認欄位名稱、型別、null 與分數處理一致。
+  - 新依賴只有 `spring-boot-starter-amqp`（第 10 節已列）。
+- compose：ai-assist-service 補上 `RABBITMQ_HOST`、必填的 `RABBITMQ_PASSWORD`（`:?`，與其他服務相同），不 `depends_on` rabbitmq。
+- `management.health.rabbit.enabled: false` 放進 ai-assist-service 的主設定（原本只在測試設定；ticket、kb、notification、dashboard 都放在主設定）。理由同 #46：第 10 節要求 RabbitMQ 不可用時 HTTP API 照常運作。新增 `RabbitUnavailableTest` 證明 context 起得來、監聽容器 running、`/actuator/health` 回 200。
+- implementer 宣告的偏離，審查接受：
+  - 分數題的 instructions 把 5.3 的五級定義逐級寫進給 Jev 的文字（規格概念只寫「依 5.3 的五級定義」）。reviewer 逐字比對 15 個等級描述完全一致。措辭集中在 `JevQuestion`，Jev 實測後再調整。
+  - `answers` 存在但不是物件時，五題記 `INVALID_RESPONSE`。
+  - `JevProperties` 對金鑰 `strip()`，只有空白視為未設定。
+  - `ConsumerRetry` 新增 `interceptor(recoverer, Sleeper)` 多載，只供測試注入，重試測試不再真的睡 7 秒。
+  - 測試的 `LogCapture` 改掛在 `com.smartticket.aiassist.jev` logger。
+- reviewer 補記、implementer 未宣告的自行決定（非阻擋，保留）：
+  - 毒訊息判定：title 缺漏、title 型別不符、eventId 缺漏或非 UUID、ticketId 非整數，以及 description、priority、category、requestId 型別不符，一律直接進死信。9.6 只寫「無法解析、型別不符」，「title 缺漏」沿用 kb-service 的 `ticket.closed` 規則（見 #46）。
+  - 降級事件筆數：整批失敗（`NOT_CONFIGURED`、逾時、非 2xx、回應不是合法 JSON）時每題各記一行，一張工單最多 5 行。5.2 的降級事件內容含「題目」，逐題記錄是合理讀法；規格沒有明說要 1 筆還是 5 筆，維持現狀。
+  - `JevAssessmentService` 把任何 `RuntimeException` 吞成 `CALL_ERROR`，log 不留例外類型：4.2、5.2 限定降級事件內容只有 id、題目與失敗類型，因此不加例外資訊；代價是程式錯誤可能被誤判為呼叫錯誤，目前保留。
+  - RabbitMQ 不可用時，Spring AMQP 容器本身會記 `ERROR`（`Failed to check/redeclare auto-delete queue(s)`），不含帳密，會進重要層；這是框架行為，ticket-service 與 kb-service 相同，未壓制，未量測重連期間的頻率。
+- 另一個獨立 commit：`ModelFailureLogTest` 的不穩定修正（不在 Jev 範圍）。
+  - 現象：整體 verify 常在 `ModelFailureLogTest` 失敗（implementer 改動前後共跑 4 次、3 次失敗），失敗時 ERROR 其實已寫出；`ModelUnreachableLogTest` 共用同一個 helper。
+  - 根因：Spring Boot `OutputCapture.getAll()` 的快取在「重建快取」與「寫入清快取」之間有競爭，舊字串可能被存回快取。reviewer 以 `javap` 檢查 `spring-boot-test-3.3.5` 的位元碼，確認機制成立。
+  - 修法：每次讀取前先對 `System.out` 寫一次空內容，強制快取失效（新增 `latest(output)`）。斷言內容未放寬或刪除（reviewer 以 diff 確認只有兩處改動）。
+  - 這是 `bc66599`「ModelFailureLogTest 改為條件式等待」之後同一個測試的第二次穩定性修正。
+- reviewer：無阻擋項目；3 項建議（`ModelFailureLogTest` 獨立 commit、偏離與毒訊息規則補記、降級事件筆數）均已處理或記錄在上。
+- tester：`mvn -q verify`，EXIT=0。ticket 1059、kb 262、notification 64、ai-assist 236（3 項 `TicketTriageServiceOpenAiIT` 因沒有 `OPENAI_API_KEY` 而 Skipped，屬預期）、dashboard 160，皆 0 failures、0 errors。JaCoCo 行覆蓋率：ticket 97.46%、kb 93.75%、notification 84.14%、ai-assist 94.01%、dashboard 95.20%，皆高於 0.40。`docker compose config -q` EXIT=0，ai-assist-service 區塊解析後含 `RABBITMQ_HOST`、`RABBITMQ_PASSWORD`、`JEV_API_KEY`。
+
+**未決事項：**
+- **使用者手動：** 在 `.env.example` 加入 `JEV_API_KEY=` 假值行（若尚未有；agent 無權讀寫 `.env*`，`.env.example` 目前是工作樹中已修改狀態，未納入本次任何 commit）。真實呼叫需要在 `.env` 設定 `JEV_API_KEY`，否則容器內為空字串，五項一律 null 並記 `NOT_CONFIGURED`。
+- **使用者決定（選用，需授權）：** architecture.md 5.2「實作方式」的「以 HALF_UP 換算為兩位小數」建議改成「四捨五入為兩位小數」，避免和「不做換算」字面衝突（reviewer 建議；兩處實際意思不衝突）。
+- Jev 的實際請求與回應格式仍未實測（【人工】「Jev 真實呼叫實測」）。實測後只改 `JevConverter`、`JevQuestion` 與 architecture.md 5.2、5.3、第 7 節；`JevQuestion` 的 instructions 措辭是實作者所寫，實測時一併檢討，並視需要在 5.2 補註。
+- 未執行 `docker compose up` 與真實 RabbitMQ、真實 Jev 的端到端驗證（本次以假伺服器與測試替身）；規格禁止 Testcontainers，「真的收發訊息」只能靠【人工】的 Compose 驗收。
+- README 的環境變數表尚未列 `JEV_API_KEY` 與 ai-assist-service 的 RabbitMQ 變數，留給「README 定稿」。
+- 「工單已建立」事件在 ai-assist-service 上線前發布的不會補判斷（已知限制，9.6）。
+- 工單 `ticket.created` 發布端（ticket-service）在 Jev (a) 已完成；既有環境重啟 ai-assist-service 後，佇列 `ai-assist.ticket-created` 才會出現，之前建立的工單沒有 Jev 標記與分數。
+
+---
+
 ## 2026-12-09（三）討論記錄 #46
 
 **本次完成（/dispatch）：Chroma RAG (d) 相似歷史工單**

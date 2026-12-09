@@ -8,6 +8,14 @@ spring:
           # 驗證 Keycloak 發出的 JWT（architecture.md 4.1），設定方式同 ticket-service
           issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8080/realms/smart-ticket}
           jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8080/realms/smart-ticket/protocol/openid-connect/certs}
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: 5672
+    username: app
+    # 未設定時為空字串：服務照常啟動，連線失敗後在背景重試（architecture.md 5.2、10）
+    password: ${RABBITMQ_PASSWORD:}
+    # 連不上 RabbitMQ 時最多等這段時間，之後由監聽容器在背景重新連線，不影響 HTTP API
+    connection-timeout: 3s
   ai:
     openai:
       # 金鑰只從環境變數讀取，不得寫進檔案。未設定時用不具意義的佔位字串讓服務能啟動，
@@ -27,6 +35,10 @@ management:
     web:
       exposure:
         include: health,info
+  health:
+    rabbit:
+      # 健康檢查不依賴 RabbitMQ：消費端在背景重新連線，RabbitMQ 未就緒時服務仍應為 UP（architecture.md 5.2、10）
+      enabled: false
 
 app:
   log:
@@ -90,3 +102,12 @@ ai:
     # 例外：OTHER 表示不屬於任何專責組別，ticket-service 的對應表刻意不列，由預設組別處理
     categories: [NETWORK, SOFTWARE, OTHER]
     teams: [general, network, software]
+  jev:
+    # Jev 例外標記與打分（architecture.md 5.2、5.3）。金鑰只從環境變數 JEV_API_KEY 讀取；未設定時不呼叫 Jev，五項送 null
+    api-key: ${JEV_API_KEY:}
+    url: https://api.typesafe.ai/v1/systemone
+    # 呼叫 Jev 的逾時；逾時的項目存 null，不重試
+    timeout: 10s
+    # noul 機率 ≥ 門檻存 true，< 門檻存 false
+    threshold: 0.7
+    model: jev-latest

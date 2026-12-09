@@ -32,7 +32,7 @@
         </rollingPolicy>
     </appender>
 
-    <!-- 重要層：ERROR 以上，以及帶 IMPORTANT marker 的紀錄（401、403），180 天 -->
+    <!-- 重要層：ERROR 以上，以及帶 IMPORTANT marker 的紀錄（401、403、Jev 降級事件），180 天 -->
     <appender name="IMPORTANT_FILE" class="com.smartticket.aiassist.logging.LogFileAppender">
         <filter class="com.smartticket.aiassist.logging.ImportantLogFilter"/>
         <file>${SERVICE_LOG_DIR}/important.log</file>

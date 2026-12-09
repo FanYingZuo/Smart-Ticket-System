@@ -140,7 +140,7 @@ services:
       dockerfile: ai-assist-service/Dockerfile
     ports:
       - "8084:8080"
-    # 啟動不需要資料庫、RabbitMQ 與 Keycloak，因此沒有 depends_on
+    # 啟動不需要資料庫與 Keycloak；RabbitMQ 也不等（「工單已建立」消費端在背景重新連線），因此沒有 depends_on
     environment:
       AI_ASSIST_PORT: "8080"
       KEYCLOAK_ISSUER_URI: http://localhost:8080/realms/smart-ticket
@@ -151,6 +151,12 @@ services:
       # 選填：未設定時傳入空字串，服務改用佔位金鑰與預設模型照常啟動，AI 呼叫時才失敗
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
       OPENAI_CHAT_MODEL: "${OPENAI_CHAT_MODEL:-}"
+      # 選填：未設定時為空字串，不呼叫 Jev，五項判斷結果送 null 並記降級事件（architecture.md 5.2、10）
+      JEV_API_KEY: "${JEV_API_KEY:-}"
+      # 消費「工單已建立」、發布「Jev 判斷結果」（architecture.md 5.2）。不 depends_on rabbitmq：
+      # RabbitMQ 未就緒時在背景重新連線，HTTP API 照常運作，與 ticket-service、kb-service 相同
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PASSWORD: "${RABBITMQ_PASSWORD:?請在 .env 設定 RABBITMQ_PASSWORD，不可為空}"
       LOG_DIR: /var/log/smart-ticket
       LOG_GENERAL_MAX_SIZE: "${LOG_GENERAL_MAX_SIZE:-500MB}"
       LOG_IMPORTANT_MAX_SIZE: "${LOG_IMPORTANT_MAX_SIZE:-200MB}"

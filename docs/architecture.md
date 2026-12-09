@@ -438,7 +438,7 @@
   4. ticket-service 消費結果訊息，寫入 `tickets` 的標記與分數欄位（8.1）。
 - **寫入規則**：結果寫入只更新 Jev 欄位，不經狀態機、不寫轉移歷程、不遞增 `version`，避免與使用者的狀態轉移互相造成樂觀鎖衝突。找不到工單時丟棄訊息並記 `WARN`。重複收到同一張工單的結果時直接覆寫（結果相同，冪等）。
 - **服務間身分**：兩段都經 RabbitMQ，ai-assist-service 不需要呼叫 ticket-service 的 HTTP API，因此 Jev 不需要服務帳號或新角色。建單分類使用的服務帳號另見 4.1。訊息帶 `X-Request-Id` header，沿用建單請求的 request id（4.2）。
-- **訊息格式（2026-12-04 定案）**：JSON 欄位名稱使用 camelCase，與 9.1 的回應欄位一致。分數由 ai-assist-service 換算成 1.00～5.00 後才送出，無法換算者為 `null`。ticket-service 收到超出 1.00～5.00 的分數時，該項存 `NULL` 並記 `WARN`，其餘欄位照常寫入。
+- **訊息格式（2026-12-04 定案）**：JSON 欄位名稱使用 camelCase，與 9.1 的回應欄位一致。分數原樣送出 Jev 的 1～5 刻度（2026-12-09 定案，不做換算；超出 1～5 或缺漏者為 `null`）。ticket-service 收到超出 1.00～5.00 的分數時，該項存 `NULL` 並記 `WARN`，其餘欄位照常寫入。
 - **事件 id 與欄位（2026-12-04 定案）**：兩種訊息比照狀態轉移事件，各帶自己的 `eventId`（UUID），同時設為 AMQP `messageId`；兩者以 `X-Request-Id` header 串接。
   - 「工單已建立」：`eventId`、`ticketId`、`title`、`description`、`priority`、`category`、`requestId`。
   - 「Jev 判斷結果」：`eventId`、`ticketId`、`needsEscalation`、`securityIncident`、`difficultyScore`、`urgencyScore`、`impactScore`；判斷失敗的項目為 `null`。
@@ -516,7 +516,7 @@
 | 5 | 原因不明或需要外部廠商支援 | 工作完全停擺，不能等 | 多個部門或全公司受影響 |
 
 - **呼叫方式**：三題與 5.2 例外標記的兩題放在同一個請求。由 ai-assist-service 呼叫 Jev，結果經 RabbitMQ 交由 ticket-service 寫入工單（流程與寫入規則見 5.2、8.1）。
-- **分數格式**：儲存為 1.00～5.00，可帶小數。`Score` 題型的實際請求與回應格式尚未實測；若回傳刻度不是 1～5，由 ai-assist-service 換算後再送出（見 5.2 訊息格式）。
+- **分數格式**：儲存為 1.00～5.00，可帶小數。`Score` 題型的實際請求與回應格式尚未實測；若回傳刻度不是 1～5，依 5.2 訊息格式處理：不做換算（2026-12-09 定案），超出範圍者存 `null`。
 - **用途**：只供顯示與工單清單排序，沒有分數的工單排在最後。分數不影響優先級、SLA、分派與通知；緊急程度不取代 P1～P3，影響範圍不取代主管介入判斷。
 - **可見範圍**：只有 `ENGINEER`、`ADMIN` 看得到分數（見 4.1）。
 - **失敗處理**：Jev 逾時、回傳錯誤，或某個分數缺漏、超出範圍時，該分數存 `NULL` 並記錄事件；不用規則推算分數，也不影響建單與分派。
@@ -1023,7 +1023,7 @@ ticket_sla_views                          -- CQRS 讀取模型，每張工單一
   - 不等 Keycloak：啟動不需要連線。取得 Client Credentials Token 時才需要，失敗時依 5.1 退回。
 - 環境變數：
   - 必填（缺值時 compose 無法啟動）：既有的資料庫、RabbitMQ、Keycloak 密碼；新增 `DASHBOARD_DB_PASSWORD`、`TICKET_SERVICE_CLIENT_SECRET`。
-  - 選填：`OPENAI_API_KEY`、`OPENAI_CHAT_MODEL`、`JEV_API_KEY`。
+  - 選填：`OPENAI_API_KEY`、`OPENAI_CHAT_MODEL`、`JEV_API_KEY`。compose 的 ai-assist-service 以 `JEV_API_KEY: ${JEV_API_KEY:-}` 傳入（2026-12-09 定案，未設定時為空字串，服務照常啟動）。
     - 未設定時服務照常啟動，AI 功能依各自的降級規則處理（5.1、5.2）。
     - Spring AI 要求 api-key 非空，設定檔的預設值用不具意義的佔位字串（例如 `not-configured`），呼叫時才失敗。不得放真實金鑰。
   - `.env.example` 只放變數名稱與假值，新增的變數由使用者手動加入（6.5）。
@@ -1081,3 +1081,4 @@ ticket_sla_views                          -- CQRS 讀取模型，每張工單一
 | 2026-12-08 | RAG (c) 定案：問答端對 kb-service 的其他 4xx，9.3 格式的原樣轉傳，其餘 503 `KB_SERVICE_UNAVAILABLE`（5.1） |
 | 2026-12-08 | RAG (b) 實作定案：Spring AI 原生 Chroma 向量庫不相容，改自寫 `VectorStore` 呼叫 Chroma v2 REST；補索引的向量庫失敗回 200 並記 ERROR；topK 接受少於 topK；補索引與即時異動的競態列為已知限制；kb-service 的 embedding 讀取逾時 20 秒；切段最小長度改為 1（5.1、第 7 節） |
 | 2026-12-09 | RAG (d) 實作細節定案（5.1「相似歷史工單」、9.6）：TICKET 段落格式為 description 接「解法：」加 resolution（resolution 為 null 時省略）；兩者皆 null 時只刪舊向量、不寫入；`ticket.closed` 消費端對 title、eventId、ticketId 的欄位異常嚴格判為毒訊息（9.6） |
+| 2026-12-09 | Jev (b) 定案：分數原樣送出 1～5 刻度，不做換算（5.2、5.3）；compose 的 ai-assist-service 傳入選填的 `JEV_API_KEY`（10 節） |
