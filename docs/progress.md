@@ -1,6 +1,6 @@
 # 進度表 — 智慧 IT 服務工單系統
 
-> 最後更新：2026-12-07
+> 最後更新：2026-12-10
 > 標記 `【人工】` 的項目需要使用者本人操作（帳號、金鑰、外部服務、手動設定、截圖、推送與 tag），`/dispatch` 會跳過。
 > 標記 `【文件】` 的項目要修改 `docs/` 下的文件，須使用者明確要求才做；`/dispatch` 遇到時先詢問授權，再由總管撰寫，不交給 implementer。同時標 `【人工】【文件】` 的項目，由使用者操作取得資料，再由總管整理成文件。
 > 自動化測試一律用假物件或本機假伺服器（architecture.md 第 10 節），因此「真實呼叫需要金鑰」的任務仍可派工；真實驗證另列為 `【人工】` 項目。
@@ -69,7 +69,7 @@
 
 ## 里程碑二衝刺（12/7–12/10）
 
-- [ ] 【人工】在 `.env` 補上缺少的變數，讓 `docker compose up -d` 能啟動：
+- [x] 【人工】在 `.env` 補上缺少的變數，讓 `docker compose up -d` 能啟動：
   - 目前缺 `NOTIFICATION_DB_PASSWORD`。
   - 之後的任務會再需要 `TICKET_SERVICE_CLIENT_SECRET`、`DASHBOARD_DB_PASSWORD`。
   - `.env.example` 也請手動補上假值；agent 無權讀寫 `.env*`。
@@ -92,7 +92,7 @@
   - README 補上「既有 realm 手動新增 client 與角色」的步驟。
   - 驗收以假伺服器測試為準。ai-assist-service 要到下一個任務才進 compose，在那之前 compose 環境中的建單一律退回請求的值並記 WARN，屬預期行為。
   - 規格見 architecture.md 4.1「服務帳號與服務間呼叫」、5.1「工單分類接入建單」「模型與已實作的部分」、8.1「分類欄位說明」。
-- [ ] 【人工】既有 Keycloak 的手動步驟（依 README）：在管理主控台新增 client `ticket-service`、角色 `SERVICE`，並把角色指派給服務帳號。在上一個任務完成後做。
+- [x] 【人工】既有 Keycloak 的手動步驟（依 README）：在管理主控台新增 client `ticket-service`、角色 `SERVICE`，並把角色指派給服務帳號。在上一個任務完成後做。
 - [x] ai-assist-service 容器化與日誌：
   - Dockerfile。
   - compose 服務：
@@ -140,17 +140,17 @@
   - SpringDoc 與 JaCoCo 比照其他服務。
   - README 補上服務表與「既有 Volume 手動建庫」的步驟。
   - 規格見 architecture.md 8.4、9.5、9.6、2.1、4.2。
-- [ ] 【人工】既有 MySQL 的手動步驟（依 README）：建立 `dashboard_db` 與帳號 `dashboard`，並在 `.env` 設定 `DASHBOARD_DB_PASSWORD`。在上一個任務完成後做。
+- [x] 【人工】既有 MySQL 的手動步驟（依 README）：建立 `dashboard_db` 與帳號 `dashboard`，並在 `.env` 設定 `DASHBOARD_DB_PASSWORD`。在上一個任務完成後做。
 - [x] Chroma RAG (d) 相似歷史工單：
   - ticket-service：轉為 CLOSED 提交後發布 `ticket.closed`。
   - kb-service：以 `kb.ticket-closed` 消費並寫入 `sourceType=TICKET` 的向量（冪等），失敗時重試後進死信。
   - 以測試證明 `EMPLOYEE` 搜不到工單、`ENGINEER` 搜得到。
   - 規格見 architecture.md 5.1「相似歷史工單」、9.6。
-- [ ] 【人工】設定 `OPENAI_API_KEY` 後實測：
+- [x] 【人工】設定 `OPENAI_API_KEY` 後實測：
   - 建單時的 AI 分類、文章索引與搜尋、問答各一次。
   - 若 RAG (b) 未能實測 Chroma 相容性，在此補做。
   - 結果記入 docs/log.md。
-- [ ] 【人工】m2 Demo 演練，內容須包含：
+- [x] 【人工】m2 Demo 演練，內容須包含：
   - 主流程：開單 → 指派 → 處理 → 結單。
   - 一次失敗情境，例如 AI 逾時退回、消費失敗進死信佇列。
   - 一次 Structured Output、一次 Function Calling。
@@ -187,7 +187,7 @@
   - 先 `docker compose stop` 停止既有專案。
   - 再以新的 compose project 名稱一鍵啟動，確認各服務 healthy、主流程走通，結果記入 docs/log.md。
   - 資料 Volume 是新的，log Volume 沿用既有的；不刪除任何 Volume。
-- [ ] 【人工】Swagger UI 截圖放到 `docs/images/`
+- [x] 【人工】Swagger UI 截圖放到 `docs/images/`
 - [ ] 【人工】Jev 真實呼叫實測（需 `JEV_API_KEY`），取代準備階段的兩項 Jev 項目：
   - 確認請求與回應格式、逾時、準確率。
   - 結果回寫 architecture.md 5.2、5.3 與第 7 節。

@@ -4,6 +4,46 @@
 
 ---
 
+## 2026-12-10（四）討論記錄 #53
+
+**本次完成：m2 的【人工】項目 5 項與 Swagger UI 截圖（使用者操作，Claude 引導與驗證）**
+- m2 Demo 演練（同日接續完成）：
+  1. 主流程：工單 102（請求 `P3`／`OTHER`，AI 改為 `P2`）自動分派到 `general` 組、工程師 1；test-engineer 擱置 → 恢復 → 解決，test-employee 結單，歷程與停表紀錄正確。為讓新工單分派到 test-engineer，演練前先將工單 3 解決。
+  2. Function Calling：`POST /api/assistant/chat` 把工單 1 由 `network` 轉派到 `general`（歷程記「AI 助理依使用者指令轉派」）；同一指令再執行一次回 `REASSIGNMENT_NOT_ALLOWED`。
+  3. RAG 問答：`answered=true`、`judgedBy=JEV`，附 4 筆來源。
+  4. 失敗情境：停掉 ai-assist-service 後建工單 103，建單成功並保留 `P3`／`OTHER`、`suggestedTeam` 為空，ticket-service 記 `AI 分類失敗，改用建單請求的值：type=CONNECTION_ERROR`。
+  5. Structured Output（工單 101、102 的 AI 分類）與 Swagger UI（ticket、kb、ai-assist、dashboard 四頁）。
+- Swagger UI 截圖 4 張放在 `docs/images/`。
+- 驗證：演練後以 `docker compose stop` 停止容器（資料保留），完整 `mvn -q verify` **EXIT=0**（408 秒）。先前一次背景執行在記憶體不足時被系統中止，非測試失敗。
+- 方式：使用者依提供的指令逐步操作；Claude 只讀 repo 內的檔案，驗證時在容器內使用該容器的環境變數，只輸出 HTTP 狀態碼、長度或角色名稱。沒有讀取 `.env`、`.env.example`，也沒有輸出任何密碼、金鑰或 Token。
+- `.env` 補齊必填變數：
+  - 用只列出變數名稱的 PowerShell 指令比對 compose 的 15 個必填變數，缺少 `DB_APP_PASSWORD`、`KEYCLOAK_DB_PASSWORD`、`NOTIFICATION_DB_PASSWORD`、`DASHBOARD_DB_PASSWORD`、`KEYCLOAK_TEST_ADMIN_PASSWORD`。
+  - `1_mysql-data` 已存在，而 `init-db` 用 `CREATE USER IF NOT EXISTS`，不會改既有帳號的密碼，所以 4 個 DB 密碼由使用者自行填入（使用者表示舊值都找得到）。`notification`、`dashboard` 帳號若原本不存在，則由本次執行的腳本以 `.env` 的值建立；Claude 無法確認執行前是否已存在。`KEYCLOAK_TEST_ADMIN_PASSWORD` 填了新值；它只在匯入 realm 時套用，既有 realm 中的 `test-admin` 仍是舊密碼。
+  - 使用者另外填了 `OPENAI_API_KEY`、`JEV_API_KEY`；`.env.example` 由使用者自行更新。
+  - 踩雷：貼進 `.env` 時連同 Markdown 的程式碼框標記（三個反引號）一起貼入，compose 回報 ``unexpected character "`" in variable name``，整份檔案拒讀。刪除後 `docker compose config -q` exit 0。
+- 既有 MySQL：`docker compose up -d mysql` 變成 healthy 後，在 PowerShell 執行 `docker compose exec mysql bash /docker-entrypoint-initdb.d/01-create-databases.sh`，只出現 mysql 用戶端的密碼警告（README 9.2 原註記 PowerShell 做法未實測，這次實測可用）。`docker compose up -d --build` 後 9 個容器全部 healthy，確認 4 個 DB 密碼正確、`dashboard_db` 可用。
+- 既有 Keycloak：不需要手動操作。在 ticket-service 容器內用 `TICKET_SERVICE_CLIENT_SECRET` 以 Client Credentials 取 Token，回 200；解開 Token，realm 角色含 `SERVICE`（另有 `offline_access`、`uma_authorization`、`default-roles-smart-ticket`）。推定 realm 先前已用含此 client 的設定檔重新匯入過。
+- OpenAI 實測（使用 `test-engineer` 的 Token）：
+  1. 建單 AI 分類：請求帶 `SOFTWARE`／`P3`，工單 101 採用 AI 結果 `NETWORK`／`P2`，自動分派到 `network` 組、工程師 3；ticket-service 沒有分類失敗的 log。
+  2. 文章索引與搜尋：新增文章 100（VPN 連線逾時排除步驟）。`POST /api/kb/search` 查「在家 VPN 一直逾時怎麼辦」的 Top-4 為文章 100（0.713）、1（0.536）、4（0.298）、5（0.288）。這是自寫 `KbVectorStore`（直接呼叫 Chroma v2 REST）搭配 OpenAI embedding，在 compose 環境第一次真實的端到端索引與搜尋。Chroma 相容性已在 RAG (b) 實作時實測過（Spring AI 1.0.0 原生 Chroma 向量庫不相容，見 architecture.md 5.1「實作定案」），不需要補做。
+  3. 問答：`POST /api/assistant/ask` 問「我在家連公司 VPN 一直逾時，該怎麼處理？」，回 `answered=true`、`judgedBy=JEV`，回答依文章 100 的四個步驟整理。sources 為文章 100（0.679）、1（0.565）、5（0.389）、4（0.343），含兩筆低於門檻 0.4 的結果，符合 5.4「Jev 判斷可回答時不再套用相關度門檻」。ai-assist-service 沒有降級事件，表示 Jev (c) 的真實呼叫成功。
+- 過程中的失敗（可作為 Demo 失敗情境的素材）：
+  - 第一把 `OPENAI_API_KEY` 長度 163，OpenAI 回 401。ai-assist-service 記 `AI 工單分類失敗：reason=CALL_ERROR ... status=401`，`/internal/triage` 回 503 `AI_UNAVAILABLE`；ticket-service 記 `AI 分類失敗，改用建單請求的值：type=HTTP_ERROR`，工單 100 採用請求值、`suggestedTeam` 為空。換成新金鑰（長度 164）後 `/v1/models` 回 200。
+  - 換金鑰後，kb-service 啟動補索引時 OpenAI 回 429 `insufficient_quota`（`credit_balance_exhausted`），5 篇文章都記 `知識庫索引失敗 ... type=EMBEDDING`，最後仍記「啟動補索引完成」。約 3 分鐘後 embedding 回 200，重啟 kb-service 後補索引成功。
+
+**未決事項：**
+- **Jev (b) 真實呼叫失敗**：工單 100、101 建單後五題都記 `Jev 降級 ... 失敗類型=UPSTREAM_ERROR`（Jev 回非 2xx）。同一把 `JEV_API_KEY` 在 Jev (c) 成功，推測是 (b) 的請求格式與 Jev 不符。log 沒有記錄狀態碼與回應內容，所以限流（429）或暫時性 5xx 等原因也還沒排除。留給 m3「Jev 真實呼叫實測」查明，並回寫 architecture.md 5.2、5.3、第 7 節。
+- 啟動補索引在全部文章都失敗時仍記「啟動補索引完成」；失敗後要等下次啟動，或由 `ADMIN` 呼叫 reindex 才會補。#38 已列為保留的審查建議，本次在真實環境重現；是否改善尚未決定。
+- 以下「OpenAI 真實呼叫未實測」或「PowerShell 做法未實測」的敘述已經過時，待更新：README.md 文件開頭的驗證狀態、3.2 的「尚未實測」、Jev 判斷結果段落的「真實呼叫尚未實測」（Jev (c) 已成功一次，(b) 仍失敗）、9.2 的 PowerShell 註記；architecture.md 第 7 節「OpenAI 真實呼叫的實測」（未勾選）與 13.5。architecture.md 須使用者明確授權才能修改。
+- **資料庫時間與 API 差 8 小時（觀察，未查明）**：工單 100 實際建單時間為台北 03:14，API 回 `createdAt` 2026-12-10T03:14:19.374012，但 MySQL 中 `tickets.created_at` 的原始值是 11:14:19.374012（微秒相同）。應用程式寫入與讀出互相抵銷，但 `data.sql` 直接寫入的種子資料（例如工單 3 的 `2026-11-10 14:00`）經 API 讀出時可能被減 8 小時，SLA 欄位也可能受影響（推論，未以 API 驗證）。可能與 JDBC 的時區設定有關，未檢查設定。可與 #52 提到的「真實 MySQL 上的 SLA 欄位未逐欄核對」一起在 Compose 驗收時查明。
+- `test-admin` 在既有 realm 中仍是舊密碼，與 `.env` 的新值不同。需要 ADMIN Token 時（例如 reindex、dashboard API），須先在管理主控台重設密碼。
+- PowerShell 5.1 的 `Invoke-RestMethod` 沒有以 UTF-8 解讀回應，中文會顯示成亂碼（資料本身正確）。改用 `Invoke-WebRequest -UseBasicParsing`，再以 UTF-8 解碼 `RawContentStream`，就能正確顯示；README 4.1 的範例沒有提到。
+- m2 剩下的【人工】項目：推送並打 tag `m2`（期限今天 23:59）。
+- 工單 100～103 與文章 100 是實測與演練留下的資料，保留在開發環境。
+- `.env.example` 仍是使用者自己的修改，沒有納入本次 commit。
+
+---
+
 ## 2026-12-10（四）討論記錄 #52
 
 **本次完成（/dispatch）：【文件】架構文件 v2**
