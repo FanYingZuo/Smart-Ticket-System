@@ -99,7 +99,7 @@ class ModelFailureLogTest {
                 "AI 工單分類失敗：reason=CALL_ERROR", expected);
         assertFailure(port, output, "/api/assistant/chat", TestTokens.valid(),
                 "{\"message\":\"" + SECRET + "\"}", "AI 對話呼叫失敗：reason=CALL_ERROR", expected);
-        assertThat(output.getAll()).doesNotContain(SECRET, "test-fake-key");
+        assertThat(latest(output)).doesNotContain(SECRET, "test-fake-key");
     }
 
     private static void assertFailure(int port, CapturedOutput output, String path, String token, String body,
@@ -142,7 +142,18 @@ class ModelFailureLogTest {
     }
 
     private static List<String> lines(CapturedOutput output, String requestId) {
-        return output.getAll().lines().filter(line -> line.contains("[" + requestId + "]")).toList();
+        return latest(output).lines().filter(line -> line.contains("[" + requestId + "]")).toList();
+    }
+
+    /**
+     * 取得目前為止的完整輸出。Spring Boot 的 {@code OutputCapture} 會快取 {@code getAll()} 的結果，每次寫入時清除快取；
+     * 但「讀取者重建快取」與「寫入者清除快取」之間有競爭：讀取者建好字串之前恰有新的輸出寫入時，
+     * 舊字串仍會被存回快取，之後若沒有新的輸出，永遠只會讀到舊內容（本測試曾因此在 30 秒後失敗，實際輸出其實已經寫出）。
+     * 讀取前先寫入空內容，強制使快取失效；輪詢時每一輪都這樣做，即使某一輪撞上競爭，下一輪也會重新建立。
+     */
+    private static String latest(CapturedOutput output) {
+        System.out.write(new byte[0], 0, 0);
+        return output.getAll();
     }
 
     private static String startModel() {
