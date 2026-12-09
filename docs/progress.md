@@ -25,8 +25,8 @@
 
 ## 準備階段（11/3–11/8）待辦
 
-- [ ] 【人工】註冊 TypeSafe AI 取得 API Key（或先用匿名存取測試）（2026-12-07 起併入里程碑三的「Jev 真實呼叫實測」）
-- [ ] 【人工】用 5–10 筆模擬工單測試 Jev 的分類準確率與延遲，記錄結果（2026-12-07 起併入里程碑三的「Jev 真實呼叫實測」）
+- [x] 【人工】註冊 TypeSafe AI 取得 API Key（或先用匿名存取測試）（2026-12-07 起併入里程碑三的「Jev 真實呼叫實測」）
+- [x] 【人工】用 5–10 筆模擬工單測試 Jev 的分類準確率與延遲，記錄結果（2026-12-07 起併入里程碑三的「Jev 真實呼叫實測」）
 - [x] 建立 GitHub repo（monorepo 結構）
 - [x] Docker Compose 骨架：MySQL、RabbitMQ、Chroma、Keycloak 能一鍵啟動
 
@@ -156,7 +156,7 @@
   - 一次 Structured Output、一次 Function Calling。
   - RAG 問答與來源。
   - Swagger UI。
-- [ ] 【人工】12/10 23:59 前推送並打 tag `m2`：`git push origin main`、`git tag m2`、`git push origin m2`
+- [x] 【人工】12/10 23:59 前推送並打 tag `m2`：`git push origin main`、`git tag m2`、`git push origin m2`
 
 ## 里程碑三（12/11–12/20）（目前階段）
 
@@ -179,7 +179,7 @@
 - [x] 測試覆蓋率：各模組行覆蓋率 ≥ 60%，`jacoco:check` 門檻調為 0.60（見 architecture.md 第 10 節）
 - [x] README 定稿：架構圖、啟動步驟、環境變數表、服務與連接埠表、API 清單、JaCoCo 覆蓋率摘要、既有環境的手動步驟（見 architecture.md 第 10 節）
 - [x] 【文件】架構文件 v2：在 architecture.md 新增「實作心得與踩雷」「資料一致性策略」「已知弱點與改進方向」（見 architecture.md 第 10 節）
-- [ ] 【人工】【文件】RAG 效果比較 `docs/rag-eval.md`：
+- [x] 【人工】【文件】RAG 效果比較 `docs/rag-eval.md`：
   - 至少 5 組有、無 RAG 的對照。
   - 記錄 chunk size、Top-K、門檻的調整，調整後的值回寫 architecture.md 5.1。
   - 需要 `OPENAI_API_KEY`、執行中的環境與使用者的 Token（測試帳號的密碼在 `.env`，agent 讀不到）。由使用者執行查詢，總管整理成文件。
@@ -188,7 +188,7 @@
   - 再以新的 compose project 名稱一鍵啟動，確認各服務 healthy、主流程走通，結果記入 docs/log.md。
   - 資料 Volume 是新的，log Volume 沿用既有的；不刪除任何 Volume。
 - [x] 【人工】Swagger UI 截圖放到 `docs/images/`
-- [ ] 【人工】Jev 真實呼叫實測（需 `JEV_API_KEY`），取代準備階段的兩項 Jev 項目：
+- [x] 【人工】Jev 真實呼叫實測（需 `JEV_API_KEY`），取代準備階段的兩項 Jev 項目：
   - 確認請求與回應格式、逾時、準確率。
   - 結果回寫 architecture.md 5.2、5.3 與第 7 節。
 - [ ] 【人工】15 分鐘 Demo 與口頭介紹演練
@@ -198,5 +198,5 @@
 
 - m2 期限為 12/10 23:59。作業要求的項目排在前面：查詢 API、AI 分類接入、RAG、Swagger、覆蓋率。dashboard 與 RAG (d) 排在最後，時間不夠時先保住前面的項目，再決定是否延到 m3。
 - 新的環境變數、Keycloak client、資料庫都需要使用者手動處理既有環境（見各【人工】項目），請提早做；`.env` 缺值時 compose 整個無法啟動。
-- Jev 尚未實測，m3 才做；實測前先依概念格式實作，實測後只改轉換類別與 architecture.md 5.2。
+- Jev 已於 2026-12-10 實測（architecture.md 5.2、5.3）；樣本小，問答把關的延遲未另外量測。
 - 最後幾天只留給補文件與修 bug，不要把功能拖到這裡做。

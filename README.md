@@ -9,8 +9,7 @@
 > - 已驗證：自動化測試（H2 資料庫與本機假伺服器）全數通過，各模組行覆蓋率與門檻見「[7.2 JaCoCo 覆蓋率摘要](#72-jacoco-覆蓋率摘要)」。
 > - **尚未實測**：
 >   - 在全新 Volume 上依本 README 從零啟動的完整驗收（Compose 驗收），以及「30 分鐘內跑起來」的目標。
->   - OpenAI 真實呼叫（分類、embedding、問答、對話）。自動化測試一律使用假伺服器。
->   - Jev 真實呼叫。Jev 的請求與回應格式目前依規格的概念格式實作，實測後可能需要調整。
+>   - OpenAI、Jev 的長時間與大量呼叫：2026-12-10 只以少量資料實測過分類、embedding、問答、對話與 Jev 判斷（Jev 準確率僅 10 筆自擬資料，問答把關的延遲未另外量測）。
 >   - 以第三方登入（GitHub、Google）取得的 Token 呼叫本系統 API（細節見「[5.5 第三方登入](#55-第三方登入)」）。
 >   - 7 天自動結案的候選查詢只在 H2 測試過，尚未在真實 MySQL 上觀察。
 >   - Keycloak 管理主控台的選單與欄位名稱，本文件未逐項對照實際畫面。
@@ -382,7 +381,7 @@ flowchart LR
   - Jev (c)：問答退回相關度門檻（`ai.rag.similarity-threshold`，預設 0.4），回應的 `judgedBy` 為 `THRESHOLD`，並記降級事件。要看到 `judgedBy=JEV` 須設定此金鑰。
   - 因此沒有金鑰時，每張新工單與每次有檢索結果的問答都會在重要層留下降級事件，屬預期行為（沒有檢索結果的 `NO_RESULTS`，以及 `useRag=false` 的 `DISABLED`，不會呼叫 Jev，也不會產生降級事件）。
 - **資料外送**：設定金鑰後，工單的標題與描述會送到 OpenAI 與 Jev；問答時使用者的問題與檢索到的內容也會送出（`ENGINEER`、`ADMIN` 的檢索結果可能含已結案工單內容）。
-- **尚未實測**：OpenAI 與 Jev 的真實呼叫都尚未實測（見文件開頭的「驗證狀態」）；Jev 的請求與回應格式依規格的概念格式實作，實測後只需修改轉換類別。
+- **實測狀態**：2026-12-10 已以真實金鑰實測 OpenAI 與 Jev（見 `docs/rag-eval.md` 與 `docs/architecture.md` 5.3）；樣本小，自動化測試仍一律使用假伺服器。
 
 ### 3.3 compose 已固定傳入的變數
 
@@ -795,7 +794,7 @@ realm 已匯入過的環境不會自動套用新的 client 與角色。先在 `.
 - Jev 只做標記與打分，**不參與選組、不改派、不轉移狀態**；分派由規則式分派負責（見「[3.5 規則式自動分派與工作日曆設定](#35-規則式自動分派與工作日曆設定)」）。Jev 掛掉時只少了標記與分數，建單與分派照常。
 - `null` 表示「未判斷」，不等於 `false`。標記與分數只有 `ENGINEER`、`ADMIN` 看得到（`EMPLOYEE` 的回應不出現這五個欄位），只供顯示與工單清單的篩選、排序，不影響優先級、SLA、分派與通知。
 - 已知限制：`ticket.created` 發布失敗，或在 ai-assist-service 首次啟動前發布的，該工單不會有標記與分數，也不補判斷。
-- 真實呼叫尚未實測（見「[3.2 選填變數](#32-選填變數)」）。
+- 2026-12-10 已實測真實呼叫（見 `docs/architecture.md` 5.3）。
 
 ### 6.4 已結案工單收錄與 RAG 問答
 
@@ -995,7 +994,7 @@ docker compose up -d --build
 ```
 
 - 腳本使用 `IF NOT EXISTS`，重複執行不會影響既有的資料庫與帳號；帳號已存在時不會修改其密碼，因此 `.env` 的密碼須與當初建立時相同。
-- 在 Windows 的 Git Bash 執行時，容器內路徑會被自動改寫成 Windows 路徑而失敗，請在該行前加上 `MSYS_NO_PATHCONV=1`，或改用 PowerShell 執行（PowerShell 做法未實測）。
+- 在 Windows 的 Git Bash 執行時，容器內路徑會被自動改寫成 Windows 路徑而失敗，請在該行前加上 `MSYS_NO_PATHCONV=1`，或改用 PowerShell 執行（2026-12-10 實測可用）。
 - 完成後 `docker compose ps` 顯示 dashboard-service 為 `healthy`，表示 `dashboard_db` 與帳號可用。
 
 ### 9.3 Keycloak 已有 `smart-ticket` realm：手動套用新設定
