@@ -4,6 +4,51 @@
 
 ---
 
+## 2026-12-10（四）討論記錄 #51
+
+**本次完成（/dispatch）：README 定稿**
+- 規格沒有缺口，但 #22 留有一項未決：README「停止與清除」的 `docker compose down -v` 如何處理。已用一次 AskUserQuestion 詢問，使用者選「保留但加強警告」，只改 README.md，未改 `docs/architecture.md`（本次沒有任何其他 `docs/` 修改，除收尾的 progress 勾選與本則紀錄）。
+- 只修改 `README.md`（由 1 個檔案改寫，約 460 行 → 1025 行，維持 CRLF，與 git 的 autocrlf 一致）。章節重新編排為 9 章，目錄在開頭：
+  1. 系統概覽：服務與連接埠表（含資料庫、帳號）、兩張 Mermaid 架構圖（元件與同步呼叫、RabbitMQ 事件流）、技術棧、專案結構。
+  2. 快速啟動：前置需求、啟動步驟、啟動後網址。
+  3. 環境變數與設定：必填 15 個（逐一對照 compose 的 `${VAR:?...}`）、選填（`OPENAI_API_KEY`、`OPENAI_CHAT_MODEL`、`JEV_API_KEY`、`LOG_*_MAX_SIZE`）、compose 固定傳入的服務間變數、可調整的應用程式設定（`ai.jev.*`、`ai.rag.*`、`ticket.auto-close.interval`、`kb.index.chunk-size` 等）、規則式分派與工作日曆設定。
+  4. 使用系統：取得 Token、Swagger UI（四個服務，補上 dashboard-service）、API 清單（ticket 11、kb 8、ai-assist 4、dashboard 3 個端點，含角色）。
+  5. 身分驗證與授權（沿用既有內容）。
+  6. 事件與 AI 流程：事件總表（routing key、發布端、消費端、佇列、死信佇列）、異步通知、Jev 判斷結果流程、已結案工單收錄與 RAG 問答、7 天自動結案。
+  7. 測試與覆蓋率：JaCoCo 摘要。
+  8. 維運：日誌（標題保留，compose 註解引用）、停止與清除（`down -v` 改為「僅在確定要完全重置時由你本人執行」，列出會被刪除的 Volume，註明 Compose 驗收與 AI agent 都不使用）、疑難排解。
+  9. 既有環境的手動步驟：補 `.env`、`mysql-data` 已存在時建立 `dashboard_db` 等庫與帳號、Keycloak 既有 realm 新增 client `ticket-service` 與角色 `SERVICE`、RabbitMQ 與 Chroma、升級後確認。
+- 已補上先前紀錄留給 README 定稿的項目：`ai.jev.ask-timeout` 與 `JEV_API_KEY` 的問答用途（#49）、`ticket.auto-close.interval`（#48）、`JEV_API_KEY` 與 ai-assist-service 的 RabbitMQ 變數（#47）、Jev 結果的消費流程與死信佇列、文章 API。
+- JaCoCo 覆蓋率摘要（README 7.2，量測日期 2026-12-10，對應 commit `214db98`，來源為各模組 `target/site/jacoco/jacoco.csv`）：
+
+  | 模組 | 已覆蓋 ÷ 總行數 | 行覆蓋率 |
+  |---|---|---|
+  | ticket-service | 1750 ÷ 1797 | 97.38% |
+  | kb-service | 1140 ÷ 1216 | 93.75% |
+  | notification-service | 297 ÷ 353 | 84.14% |
+  | ai-assist-service | 1353 ÷ 1440 | 93.96% |
+  | dashboard-service | 773 ÷ 812 | 95.20% |
+
+  implementer、reviewer、tester 三方各自計算，數字一致，也與 #50 相同。
+- tester：
+  - 第一次完整 `mvn -q verify`：**EXIT=1**，約 367 秒。前四個模組通過；dashboard-service 的 surefire 測試 JVM 崩潰（`The forked VM terminated without properly saying goodbye`），`dashboard-service/hs_err_pid15428.log` 顯示 `EXCEPTION_ACCESS_VIOLATION`，位置在 JDK 內部 `LambdaForm.compileToBytecode()`（Temurin 17.0.21.1、jacoco agent 0.8.12、載入 `AuthorizationTest` 的 Spring context 之後）。不是測試或覆蓋率失敗。單獨 `mvn -q verify -pl dashboard-service` 通過（EXIT=0，160 個）。
+  - 因 CLAUDE.md 要求通過驗證，另再完整重跑一次：**EXIT=0**，380 秒，無 "Rule violated"、"[ERROR]"、"VM crash"。ticket 1109、kb 262、notification 64、ai-assist 363、dashboard 160，共 1958 個，皆 0 failures、0 errors、0 skipped。
+  - 本任務只改 README，沒有改程式碼，所以 JVM 崩潰與本次變更無關；但這是這個專案在 Windows 上第一次出現的 JVM 層級崩潰，列入未決事項。
+- reviewer：無阻擋項目，建議可以 commit。逐項對照原始碼確認：必填變數 15 個、選填與 compose 固定變數、各 `application.yml` 的屬性與預設值、API 清單（四個服務共 26 個端點與角色）、事件總表與死信佇列名稱、Swagger UI 免 Token、兩張 Mermaid 圖沒有圖上有但程式沒有的元件、無真實密碼或金鑰、89 個內部錨點全部有效、未連結不存在的檔案、舊 README 的實質內容沒有遺失或改變語意。
+  - 建議項目已處理 2 項（皆為描述不精確）：架構圖說明改為「同步呼叫（HTTP 或資料庫連線）」；`JEV_API_KEY` 未設定的降級說明改為「每次有檢索結果的問答」，並註明 `NO_RESULTS`、`DISABLED` 不呼叫 Jev、不產生降級事件（已對照 `AskService`）。其餘 3 項保留：圖一未畫四個服務連 Keycloak 取 JWK 的箭頭（文字已說明）、專案結構未列根目錄的 `派工模式使用說明.md` 與兩個 PDF、「約 5–10 分鐘」為舊 README 就有的估計。修正後只改 README 兩句，沒有再做獨立審查，由總管以 grep 確認兩句與 `git diff --stat` 相符。
+
+**未決事項：**
+- **Mermaid 兩張圖沒有實際渲染**：implementer 想安裝 mermaid 驗證被權限拒絕，reviewer 只能人工檢查語法。請在 GitHub 預覽或 VS Code 看一次。
+- **dashboard-service 測試 JVM 崩潰一次**（見上）：若在 m3 前再出現，考慮升級 JDK 修補版或調整 surefire 的 `argLine`；目前不處理。`dashboard-service/hs_err_pid15428.log` 是崩潰留下的檔案，被 `.gitignore` 的 `*.log` 忽略，沒有進 commit；是否刪除由使用者決定（刪檔須先取得同意）。
+- README 中以下都標為「尚未實測」，需靠【人工】項目補：全新 clone 30 分鐘啟動、Compose 全新環境驗收、OpenAI 與 Jev 真實呼叫、以第三方登入的 Token 呼叫 API、7 天自動結案的查詢在真實 MySQL 上的行為、Keycloak 管理主控台的欄位名稱。
+- architecture.md 4.2 寫 `find-log.ps1`「目前涵蓋 ticket、kb、notification」，與同節「範圍」及腳本實況（五個服務）不一致；README 依腳本寫五個，未自行修改 architecture.md。架構文件 v2 時可一併修正。
+- `ticket-service` 的 `data.sql` 種子工單 3、4 的組別為 `hardware`，但 `ticket.assignment` 設定只有 general、network、software（implementer 的順帶觀察，未驗證、非本任務範圍）。
+- CLAUDE.md 的健康檢查清單沒有 notification-service（8083），README 已依 compose 列入。
+- `.env.example` 仍為使用者自己的修改，未納入本次 commit（沿 #47～#50：請手動加 `JEV_API_KEY=` 假值行）。
+- 里程碑三的可自動化項目到此全部完成；剩下的是【文件】（架構文件 v2、rag-eval）與【人工】項目。m2 的【人工】項目（`.env` 與既有 Keycloak／MySQL 手動步驟、OpenAI 實測、Demo、推送並打 tag `m2`）期限為今天 2026-12-10 23:59。
+
+---
+
 ## 2026-12-10（四）討論記錄 #50
 
 **本次完成（/dispatch）：測試覆蓋率門檻調為 0.60**
