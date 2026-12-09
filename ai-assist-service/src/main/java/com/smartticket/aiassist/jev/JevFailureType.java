@@ -6,7 +6,7 @@ package com.smartticket.aiassist.jev;
 public enum JevFailureType {
     /** 未設定 JEV_API_KEY，未呼叫 Jev */
     NOT_CONFIGURED,
-    /** 呼叫逾時（ai.jev.timeout） */
+    /** 呼叫逾時（(b) 為 ai.jev.timeout；問答把關為 ai.jev.ask-timeout） */
     TIMEOUT,
     /** Jev 回傳非 2xx 狀態碼 */
     UPSTREAM_ERROR,

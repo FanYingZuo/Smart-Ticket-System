@@ -63,8 +63,13 @@ public class AssistantController {
     @Operation(
             summary = "RAG 問答",
             description = "先以問題向 kb-service 檢索（只搜文章或文章與已結案工單，依角色而定），再交給模型回答；"
-                    + "沒有足夠內容時 answered 為 false。useRag=false 只限 ADMIN，用於與有 RAG 的回答做對照。"
-                    + "須帶一個業務角色；Token 會轉傳給 kb-service 做權限判斷。")
+                    + "沒有足夠內容時 answered 為 false。是否足以回答由 Jev 判斷全部檢索結果（judgedBy=JEV）："
+                    + "可以回答時，交給模型與列為來源的是同一組檢索結果，不再套相關度門檻；不可以回答時回固定的找不到文字。"
+                    + "Jev 未設定金鑰、逾時（ai.jev.ask-timeout，預設 5 秒）或失敗時，退回相關度門檻（judgedBy=THRESHOLD），"
+                    + "問答照常運作。"
+                    + "沒有任何檢索結果時 judgedBy=NO_RESULTS，不呼叫 Jev。"
+                    + "useRag=false 只限 ADMIN，用於與有 RAG 的回答做對照（judgedBy=DISABLED，不檢索、不呼叫 Jev）。"
+                    + "問題與檢索到的內容會送到 Jev（TypeSafe AI）判斷。須帶一個業務角色；Token 會轉傳給 kb-service 做權限判斷。")
     @io.swagger.v3.oas.annotations.parameters.RequestBody(
             description = "question 必填，去頭尾空白後 1–1000 字；useRag 選填，預設 true。",
             content = @Content(
@@ -75,7 +80,8 @@ public class AssistantController {
                               "useRag": true
                             }""")))
     @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "問答完成；answered 為 false 時 answer 為固定文字"),
+            @ApiResponse(responseCode = "200", description = "問答完成；answered 為 false 時 answer 為固定文字、sources 為空；"
+                    + "judgedBy 為 JEV、THRESHOLD、NO_RESULTS 或 DISABLED"),
             @ApiResponse(responseCode = "400", description = "VALIDATION_FAILED：question 空白或超過 1000 字"),
             @ApiResponse(responseCode = "401", description = "UNAUTHORIZED：未帶 Token 或 Token 無效"),
             @ApiResponse(responseCode = "403", description = "FORBIDDEN：沒有或帶了兩個以上業務角色；非 ADMIN 使用 useRag=false"),

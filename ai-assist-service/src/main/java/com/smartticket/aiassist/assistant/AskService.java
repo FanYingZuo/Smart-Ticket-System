@@ -2,6 +2,9 @@ package com.smartticket.aiassist.assistant;
 
 import com.smartticket.aiassist.config.ModelCallDiagnostics;
 import com.smartticket.aiassist.config.ModelCallException;
+import com.smartticket.aiassist.jev.JevAnswerabilityService;
+import com.smartticket.aiassist.jev.JevAnswerabilityService.Verdict;
+import com.smartticket.aiassist.jev.JevEvidence;
 import com.smartticket.aiassist.web.ApiException;
 import com.smartticket.aiassist.web.RequestIdValve;
 import jakarta.annotation.PreDestroy;
@@ -24,8 +27,15 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 /**
- * RAG 問答（architecture.md 5.1「RAG 問答」）。檢索交給 kb-service，「是否足以回答」以相關度門檻判斷
- * （Jev (c) 上線前）。只有門檻以上的結果會交給模型，來源也只取自這些結果。
+ * RAG 問答（architecture.md 5.1「RAG 問答」、5.4）。檢索交給 kb-service；「是否足以回答」由 Jev 判斷
+ * （{@link JudgedBy#JEV}）：
+ * <ul>
+ *   <li>Jev 判斷的對象是全部 Top-K 檢索結果。可以回答時，交給模型、列為來源的也是這同一組，不再套相關度門檻；
+ *       不能回答時回「找不到」，不呼叫模型。</li>
+ *   <li>Jev 未設定金鑰、逾時或失敗時（已由 {@link JevAnswerabilityService} 記降級事件），退回相關度門檻
+ *       {@code ai.rag.similarity-threshold}：只保留 score ≥ 門檻的結果，{@link JudgedBy#THRESHOLD}。</li>
+ *   <li>沒有任何檢索結果時直接回找不到（{@link JudgedBy#NO_RESULTS}），不呼叫 Jev 與模型。</li>
+ * </ul>
  * log 不記問題、回答與檢索內容。
  */
 @Slf4j
@@ -46,16 +56,19 @@ public class AskService {
     private final ChatClient chatClient;
     private final KbSearchClient kbSearchClient;
     private final RagProperties properties;
+    private final JevAnswerabilityService jev;
     private final ExecutorService executor = Executors.newFixedThreadPool(4, r -> {
         Thread t = new Thread(r, "ai-ask");
         t.setDaemon(true);
         return t;
     });
 
-    public AskService(ChatModel chatModel, KbSearchClient kbSearchClient, RagProperties properties) {
+    public AskService(ChatModel chatModel, KbSearchClient kbSearchClient, RagProperties properties,
+                      JevAnswerabilityService jev) {
         this.chatClient = ChatClient.create(chatModel);
         this.kbSearchClient = kbSearchClient;
         this.properties = properties;
+        this.jev = jev;
     }
 
     @PreDestroy
@@ -77,16 +90,40 @@ public class AskService {
         if (hits.isEmpty()) {
             return notAnswered(JudgedBy.NO_RESULTS);
         }
-        // 門檻為含等號（score ≥ 門檻）；排序在這裡明確做，不依賴 kb-service 的順序
-        List<SearchHit> kept = hits.stream()
-                .filter(hit -> hit.score() >= properties.similarityThreshold())
+        // 排序在這裡明確做，不依賴 kb-service 的順序
+        List<SearchHit> bySimilarity = hits.stream()
                 .sorted(Comparator.comparingDouble(SearchHit::score).reversed())
+                .toList();
+
+        // 先請 Jev 判斷全部 Top-K 結果（architecture.md 5.4）；Jev 失敗時才退回相關度門檻
+        Verdict verdict = jev.judge(question, toEvidences(bySimilarity));
+        if (verdict == Verdict.ANSWERABLE) {
+            // 交給模型與列為來源的是同一組全部結果，不再套相關度門檻
+            return answer(question, bySimilarity, JudgedBy.JEV);
+        }
+        if (verdict == Verdict.NOT_ANSWERABLE) {
+            return notAnswered(JudgedBy.JEV);
+        }
+        // Verdict.UNAVAILABLE：Jev 失敗（降級事件已記錄），退回相關度門檻；門檻為含等號（score ≥ 門檻）
+        List<SearchHit> kept = bySimilarity.stream()
+                .filter(hit -> hit.score() >= properties.similarityThreshold())
                 .toList();
         if (kept.isEmpty()) {
             return notAnswered(JudgedBy.THRESHOLD);
         }
-        String answer = callModel(RAG_SYSTEM_PROMPT, buildRagMessage(question, kept));
-        return new AskReply(true, answer, sources(kept), JudgedBy.THRESHOLD);
+        return answer(question, kept, JudgedBy.THRESHOLD);
+    }
+
+    private AskReply answer(String question, List<SearchHit> hitsSortedByScore, JudgedBy judgedBy) {
+        String answer = callModel(RAG_SYSTEM_PROMPT, buildRagMessage(question, hitsSortedByScore));
+        return new AskReply(true, answer, sources(hitsSortedByScore), judgedBy);
+    }
+
+    /** 轉成送給 Jev 的檢索結果；內容保持完整，字數上限由轉換類別處理，交給模型的 prompt 仍是完整內容。 */
+    private static List<JevEvidence> toEvidences(List<SearchHit> hits) {
+        return hits.stream()
+                .map(hit -> new JevEvidence(hit.sourceType(), hit.sourceId(), hit.title(), hit.content()))
+                .toList();
     }
 
     private AskReply notAnswered(JudgedBy judgedBy) {

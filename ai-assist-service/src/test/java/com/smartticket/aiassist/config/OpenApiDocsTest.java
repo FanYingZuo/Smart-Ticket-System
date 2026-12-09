@@ -1,6 +1,9 @@
 package com.smartticket.aiassist.config;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartticket.aiassist.security.TestTokens;
+import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -43,6 +46,25 @@ class OpenApiDocsTest {
                 .andExpect(jsonPath("$.paths['/api/assistant/ask'].post.summary").value("RAG 問答"))
                 .andExpect(jsonPath("$.paths['/api/assistant/chat'].post.responses['503']").exists())
                 .andExpect(jsonPath("$.paths['/internal/triage'].post.summary").value("工單分類（只限服務帳號）"));
+    }
+
+    /** 問答的 API 說明與實作一致（architecture.md 5.1、5.4）：judgedBy 四個值、Jev 判斷與退回門檻、不套相關度門檻。 */
+    @Test
+    void askDocumentationDescribesJevGate() throws Exception {
+        String doc = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        JsonNode root = new ObjectMapper().readTree(doc);
+
+        String description = root.at("/paths/~1api~1assistant~1ask/post/description").asText();
+        assertThat(description).contains("Jev", "judgedBy=JEV", "judgedBy=THRESHOLD", "judgedBy=NO_RESULTS",
+                "judgedBy=DISABLED", "不再套相關度門檻", "ai.jev.ask-timeout");
+        String ok = root.at("/paths/~1api~1assistant~1ask/post/responses/200/description").asText();
+        assertThat(ok).contains("JEV", "THRESHOLD", "NO_RESULTS", "DISABLED");
+
+        JsonNode judgedBy = root.at("/components/schemas/AskReply/properties/judgedBy");
+        assertThat(judgedBy.get("description").asText()).contains("JEV", "THRESHOLD", "NO_RESULTS", "DISABLED");
+        assertThat(judgedBy.get("enum")).extracting(JsonNode::asText)
+                .containsExactlyInAnyOrder("JEV", "THRESHOLD", "NO_RESULTS", "DISABLED");
     }
 
     @Test

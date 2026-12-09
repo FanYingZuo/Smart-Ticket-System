@@ -171,7 +171,7 @@
   - `changed_by` 為 `SYSTEM`，發布 `ticket.status.changed` 與 `ticket.closed`。
   - 時間以 `Clock` 測試。
   - 規格見 architecture.md 3.2「7 天自動結案」。
-- [ ] Jev (c) 問答把關：
+- [x] Jev (c) 問答把關：
   - `POST /api/assistant/ask` 以 Jev 判斷檢索結果是否足以回答，逾時 5 秒。
   - 判斷的對象是全部 Top-K 結果；可以回答時，交給模型與列為來源的也是這同一組，不再套相關度門檻。
   - 失敗時退回相關度門檻，`judgedBy` 為 `THRESHOLD`，並記降級事件。

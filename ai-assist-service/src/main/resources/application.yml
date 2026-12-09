@@ -83,7 +83,8 @@ ai:
   rag:
     # RAG 問答（architecture.md 5.1「RAG 問答」）。Top-K 預設 4
     top-k: 4
-    # 相關度門檻（score ≥ 門檻才交給模型）；Jev (c) 上線前使用。rag-eval 時依實測調整
+    # 相關度門檻（score ≥ 門檻才交給模型）；只在 Jev 問答把關失敗（未設定金鑰、逾時等）時退回使用
+    # （architecture.md 5.4）。Jev 判斷成功時不套用。rag-eval 時依實測調整
     similarity-threshold: 0.4
     # 呼叫模型的整體逾時
     timeout: 20s
@@ -103,11 +104,14 @@ ai:
     categories: [NETWORK, SOFTWARE, OTHER]
     teams: [general, network, software]
   jev:
-    # Jev 例外標記與打分（architecture.md 5.2、5.3）。金鑰只從環境變數 JEV_API_KEY 讀取；未設定時不呼叫 Jev，五項送 null
+    # Jev 例外標記與打分（architecture.md 5.2、5.3）與問答把關（5.4）。
+    # 金鑰只從環境變數 JEV_API_KEY 讀取；未設定時不呼叫 Jev：標記與打分五項送 null，問答退回相關度門檻
     api-key: ${JEV_API_KEY:}
     url: https://api.typesafe.ai/v1/systemone
-    # 呼叫 Jev 的逾時；逾時的項目存 null，不重試
+    # 例外標記與打分的呼叫逾時；逾時的項目存 null，不重試
     timeout: 10s
-    # noul 機率 ≥ 門檻存 true，< 門檻存 false
+    # 問答把關的呼叫逾時（使用者等待中的同步請求，故比 timeout 短）；逾時退回相關度門檻，不重試
+    ask-timeout: 5s
+    # noul 機率 ≥ 門檻存 true，< 門檻存 false；問答把關的 answerable ≥ 門檻為可回答（兩者共用）
     threshold: 0.7
     model: jev-latest

@@ -4,6 +4,56 @@
 
 ---
 
+## 2026-12-10（四）討論記錄 #49
+
+**本次完成（/dispatch）：Jev (c) 問答把關（ai-assist-service）**
+- 本輪接手上一輪中斷留下的草稿：工作樹已有主程式與測試，未驗證、未審查。implementer 先逐項盤點再補齊，之後才跑 tester 與 reviewer。依 architecture.md 5.4 實作，規格沒有缺口，未向使用者提問，`docs/architecture.md` 未修改。派工前已告知使用者：真實呼叫需要 `JEV_API_KEY`，派工本身不需要。
+- 行為（`POST /api/assistant/ask`）：
+  - 沒有檢索結果：`NO_RESULTS`，不呼叫 Jev 與模型。`useRag=false`：`DISABLED`，不檢索也不呼叫 Jev。
+  - 其餘由 Jev 判斷全部 Top-K 結果（`answerable`，`noul`，≥ 0.7，與 (b) 共用 `ai.jev.threshold`）。可回答時，交給模型與列為來源的是同一組全部結果，不再套相關度門檻，`judgedBy=JEV`；不可回答時回固定的找不到文字，不呼叫模型，`judgedBy=JEV`。
+  - Jev 失敗（未設定 `JEV_API_KEY`、逾時、非 2xx、連線錯誤、回應不合法、題目缺漏、型別不符、超出範圍）：退回相關度門檻（0.4，含等號），`judgedBy=THRESHOLD`，記一筆降級事件，問答照常運作。
+  - 逾時 5 秒，由新增的 `ai.jev.ask-timeout` 設定，同步呼叫、不重試；(b) 的 10 秒不受影響。
+  - 送給 Jev 的每筆檢索內容最多 500 字（以 Unicode 字元計，不切在代理對中間）；交給模型的 prompt 仍是完整內容。
+- 新增與修改：
+  - 新增 `JevAnswerabilityService`（唯一呼叫 Jev 的問答把關入口，不丟例外）、`JevAnswerableResult`、`JevEvidence`。
+  - `JevConverter` 新增 `toAnswerableRequest`、`parseAnswerable`；(b) 的 `parse` 抽出共用的 `readRoot`、`readAnswer`，reviewer 對照被刪除的行確認行為等價。`answerable` 刻意不放進 `JevQuestion`，避免 (b) 的請求多出一題。
+  - `JevClient` 新增 `call(body, timeout)`，逾時同時是連線、單次請求與整體等待上限，不跟隨 redirect；每種逾時值各用一個 `HttpClient`（以 `ConcurrentHashMap` 快取）。
+  - `JevProperties` 新增 `askTimeout`（預設 5 秒，0 或負值啟動即失敗）；有兩個建構子，須以 `@ConstructorBinding` 指定綁定用的那一個（Spring Boot 3.3.5）。
+  - `AskService`、`AssistantController`、`AskReply`、`JudgedBy` 與 Swagger 說明同步更新。
+  - 沒有改動 pom.xml、docker-compose.yml（`JEV_API_KEY` 上一輪已傳入）與其他模組。
+- 降級事件：WARN 加重要標記，內容只有題目（`answerable`）與失敗類型，request id 由 log pattern 的 MDC 帶入；成功時不記；每次問答最多一筆。測試以真實 logback 設定證明寫入 `important.log` 與 `general.log`，且不含問題、檢索內容、Jev 回傳原文、例外訊息與金鑰。
+- 測試：ai-assist-service 233 → 363（新增 130 個）。以本機假伺服器替代 Jev，不需要金鑰。測試預設 `ai.jev.api-key=`（空），避免開發者環境的 `JEV_API_KEY` 讓測試真的呼叫 Jev，並有 `AiAssistContextTest` 證明。
+  - implementer 做了 13 項變異驗證並已還原（reviewer 確認目前是原始版本）：`>=` 改 `>`、500 改 499／501、以 UTF-16 char 計字數、noul 上下界、移除數值型別檢查、Jev 可回答路徑又套 0.4、退回路徑 `>=` 改 `>`、降級 log 去掉重要標記、問答誤用 (b) 的 10 秒逾時、(b) 誤用 `askTimeout`、移除測試預設空金鑰。每項都有測試失敗。
+- 自行決定（規格沒寫，implementer 決定，reviewer 接受，都在「先依概念格式實作」的範圍內）：
+  - `state` 欄位命名：`question`、`results`（每筆 `sourceType`、`sourceId`、`title`、`content`）。規格只寫「使用者問題與檢索結果（文章 id、標題、內容片段）」。已在程式註解標明「規格未定，實測後調整」。
+  - `title` 或 `content` 為 null 時送空字串。
+  - 失敗類型沿用 (b) 的 `JevFailureType`，沒有新增類型；回應若帶 `type`，必須是 `noul`，否則為 `TYPE_MISMATCH`（與 (b) 共用 `readAnswer`）。
+  - `JevAnswerabilityService.judge` 假設呼叫端已確認結果非空，由 `AskService` 負責。
+- reviewer：無阻擋項目，建議可以 commit。建議項目的處理：
+  - 已修正（測試微調，implementer 完成後重跑 tester）：
+    - `AskJevFlowTest` 補「請求 body 不含 Jev 金鑰」斷言，並以變異驗證確認新斷言會失敗。
+    - `failure_isNeverRetried` 的註解與內容不符，改為 5xx 與逾時（300 毫秒短逾時、無固定睡眠）各驗證一次。
+    - `AskJevApiTest` 的 `ai.jev.ask-timeout` 由 1 秒改 3 秒，降低高負載環境偶發誤退回門檻的風險（此專案的 `ModelFailureLogTest` 已有兩次穩定性修正）；「經過時間 < 8 秒」的斷言維持，仍小於 (b) 的 10 秒，能擊殺「誤用 (b) 逾時」的變異。逾時測試因此多約 2 秒。
+  - 保留不改，理由：
+    - `JevProperties` 的 5 參數建構子：正式程式不使用，只有 6 個既有測試檔約 13 處呼叫；保留可避免改動既有測試，`JevAskTimeoutPropertiesTest` 以 Binder、application.yml、Spring context 三條路徑驗證綁定。
+    - `JevClient` 的 `HttpClient` 快取理論上無上限：實際鍵只有 `timeout`、`askTimeout` 兩個設定值，沒有呼叫端傳入任意值；Java 17 的 `HttpClient` 無 `close()`，沒有資源問題。
+    - `AiAssistContextTest` 新測試的註解「不受環境變數影響」只對 `JEV_API_KEY` 成立；relaxed binding 形式的 `AI_JEV_APIKEY` 優先權較高，仍可蓋過測試預設，影響可忽略。
+    - Swagger 說明寫出內部設定鍵 `ai.jev.ask-timeout`：與實際行為一致，`OpenApiDocsTest` 有斷言。
+  - 行為提醒（符合 5.4，只是重要層有雜訊）：未設定 `JEV_API_KEY` 時，每次問答都會記一筆 `NOT_CONFIGURED` 降級 WARN。既有的 `AskApiTest` 未修改：測試預設空金鑰，它現在實際測的是退回門檻路徑，`judgedBy=THRESHOLD` 的斷言仍成立；Jev 路徑由 `AskJevFlowTest`、`AskJevApiTest` 涵蓋。
+- tester：`mvn -q verify` 共跑兩次（修正前後），皆 EXIT=0，無 "Rule violated"、"[ERROR]"。第二次（00:03 完成，約 6 分 20 秒）：ticket 1109、kb 262、notification 64、ai-assist 363、dashboard 160，皆 0 failures、0 errors、0 skipped。JaCoCo 行覆蓋率：ticket 97.38%、kb 93.75%、notification 84.14%、ai-assist 93.96%、dashboard 95.20%，皆高於 0.40。`AskJevFlowTest` 37 個、`AskJevApiTest` 8 個，皆通過；`LogFileTest`、`ModelFailureLogTest` 沒有偶發失敗。ai-assist 的 `TicketTriageServiceOpenAiIT`（3 個略過）是 `target/surefire-reports` 中的舊報告，不在 verify 的 include 範圍內，不計入。
+
+**未決事項：**
+- **Jev 真實請求與回應格式仍未實測**（【人工】「Jev 真實呼叫實測」，需 `JEV_API_KEY`）：
+  - `state` 帶巢狀陣列 `results`，欄位名稱是自行擬定的；architecture.md 5.2 概念格式的 `state` 只有平面字串。
+  - 風險：若真實 Jev 不接受巢狀結構，問答會一律回 `UPSTREAM_ERROR` 而退回相關度門檻，功能照常但不報錯，只有重要層的降級 WARN 看得出來。實測時請特別檢查，並確認 `answerable` 的 `instructions` 措辭與回應結構。
+  - 實測後只改 `JevConverter.toAnswerableRequest`、`parseAnswerable` 與 architecture.md 5.2、5.4、第 7 節。
+- `.env.example` 仍為使用者自己的修改，未納入本次 commit（沿 #47、#48：請手動加 `JEV_API_KEY=` 假值行）。
+- README 的環境變數表尚未列 `ai.jev.ask-timeout` 與 `JEV_API_KEY` 的問答用途，留給「README 定稿」。
+- 沒有 Jev 金鑰的環境（含 compose 預設）：問答一律走相關度門檻，且每次記一筆降級 WARN；要看到 `judgedBy=JEV` 須在 `.env` 設定 `JEV_API_KEY`，並由【人工】實測確認。
+- 未執行 `docker compose up` 與真實 Jev 的端到端驗證（本次以假伺服器與測試替身）。
+
+---
+
 ## 2026-12-09（三）討論記錄 #48
 
 **本次完成（/dispatch）：7 天自動結案（ticket-service）**
