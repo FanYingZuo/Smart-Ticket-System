@@ -183,7 +183,7 @@
   - 至少 5 組有、無 RAG 的對照。
   - 記錄 chunk size、Top-K、門檻的調整，調整後的值回寫 architecture.md 5.1。
   - 需要 `OPENAI_API_KEY`、執行中的環境與使用者的 Token（測試帳號的密碼在 `.env`，agent 讀不到）。由使用者執行查詢，總管整理成文件。
-- [ ] 【人工】Compose 驗收（做法見 architecture.md 第 10 節）：
+- [x] 【人工】Compose 驗收（做法見 architecture.md 第 10 節）：
   - 先 `docker compose stop` 停止既有專案。
   - 再以新的 compose project 名稱一鍵啟動，確認各服務 healthy、主流程走通，結果記入 docs/log.md。
   - 資料 Volume 是新的，log Volume 沿用既有的；不刪除任何 Volume。
