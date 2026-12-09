@@ -4,6 +4,37 @@
 
 ---
 
+## 2026-12-10（四）討論記錄 #50
+
+**本次完成（/dispatch）：測試覆蓋率門檻調為 0.60**
+- 依 architecture.md 第 10 節（m3 每個模組行覆蓋率 ≥ 60%）實作，規格沒有缺口，未向使用者提問，`docs/architecture.md` 未修改。
+- 變更只有兩處：
+  - 根 `pom.xml` 第 105 行：`jacoco:check` 的 `<minimum>` 由 `0.40` 改為 `0.60`。其餘設定（逐模組 `BUNDLE`、`LINE`、`COVEREDRATIO`、只排除 `**/*Application.class`、destFile、三個 execution 與 phase）原封不動；沒有新增排除、沒有在各模組 pom 覆寫門檻，沒有 `skip` 之類的放寬手段（reviewer 以 grep 全部 pom 確認）。
+  - `README.md` 第 341 行：「行覆蓋率門檻（40%）」的 `40%` 改為 `60%`，其餘文字不變。這是總管同意的最小同步：不改，README 會與實際門檻不符。README 定稿（版面、架構圖、環境變數表、API 清單、JaCoCo 覆蓋率摘要）仍是另一個任務，這一行定稿時會被整段審視，兩者不衝突。
+- 沒有補測試，也沒有改任何程式碼：各模組實測覆蓋率都遠高於 60%。
+- 門檻確實有效（implementer 的變異驗證）：暫時把門檻改成 0.90，`mvn -pl notification-service verify` 失敗，輸出 `Rule violated for bundle notification-service: lines covered ratio is 0.84, but expected minimum is 0.90`；改回 0.60 後通過；最終 pom 與備份相比只有該數值不同。
+  - 注意：`mvn -q` 會濾掉 jacoco 的 WARNING（"Rule violated" 那行），失敗時只看得到 `[ERROR] ... Coverage checks have not been met.`；要看原文請不加 `-q` 對該模組重跑。
+- tester：全專案 `mvn -q verify`，EXIT=0，約 5 分 40 秒，無 "Rule violated"、"[ERROR]"。ticket 1109、kb 262、notification 64、ai-assist 363、dashboard 160，共 1958 個，皆 0 failures、0 errors、0 skipped。JaCoCo 行覆蓋率與新門檻 0.60 的差距：
+
+  | 模組 | 行覆蓋率 | 與 0.60 的差距 |
+  |---|---|---|
+  | ticket-service | 97.38% | +37.38 點 |
+  | kb-service | 93.75% | +33.75 點 |
+  | notification-service | 84.14% | +24.14 點 |
+  | ai-assist-service | 93.96% | +33.96 點 |
+  | dashboard-service | 95.20% | +35.20 點 |
+
+  `LogFileTest`、`ModelFailureLogTest` 沒有偶發失敗。ai-assist 的 `TicketTriageServiceOpenAiIT`（3 個略過）是 `target/surefire-reports` 的舊報告，不計入。
+- reviewer：無阻擋項目，建議可以 commit。建議項目為：commit 不帶入 `.env.example`、log 記錄 README 最小同步與覆蓋率餘裕（均已處理，見本則）。reviewer 另確認：全專案沒有其他與事實不符的 40% 或 0.40 門檻敘述（docs/architecture.md、docs/progress.md 里程碑二、docs/log.md 的相關字樣是規格原文或歷史紀錄，應保留）；CLAUDE.md、`.claude/agents/tester.md`、`.claude/commands/dispatch.md` 只寫「門檻設定前後」，沒有寫死數值，不需修改。
+
+**未決事項：**
+- 餘裕最小的是 notification-service（84.14%，餘 24.14 點）；日後在該模組大量新增程式碼而不補測試時才需留意，目前其他模組都超過 33 點。
+- README 的 JaCoCo 覆蓋率摘要（各模組實測百分比）留給「README 定稿」，本次只同步門檻數字。
+- 變異驗證與 tester 的覆蓋率都是在本機 H2 與假伺服器環境下取得；覆蓋率門檻不涵蓋真實 MySQL、RabbitMQ、Chroma、Keycloak 與 Jev 的整合，這些只能靠【人工】Compose 驗收。
+- `.env.example` 仍為使用者自己的修改，未納入本次 commit（沿 #47～#49：請手動加 `JEV_API_KEY=` 假值行）。
+
+---
+
 ## 2026-12-10（四）討論記錄 #49
 
 **本次完成（/dispatch）：Jev (c) 問答把關（ai-assist-service）**

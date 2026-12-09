@@ -176,7 +176,7 @@
   - 判斷的對象是全部 Top-K 結果；可以回答時，交給模型與列為來源的也是這同一組，不再套相關度門檻。
   - 失敗時退回相關度門檻，`judgedBy` 為 `THRESHOLD`，並記降級事件。
   - 規格見 architecture.md 5.4。
-- [ ] 測試覆蓋率：各模組行覆蓋率 ≥ 60%，`jacoco:check` 門檻調為 0.60（見 architecture.md 第 10 節）
+- [x] 測試覆蓋率：各模組行覆蓋率 ≥ 60%，`jacoco:check` 門檻調為 0.60（見 architecture.md 第 10 節）
 - [ ] README 定稿：架構圖、啟動步驟、環境變數表、服務與連接埠表、API 清單、JaCoCo 覆蓋率摘要、既有環境的手動步驟（見 architecture.md 第 10 節）
 - [ ] 【文件】架構文件 v2：在 architecture.md 新增「實作心得與踩雷」「資料一致性策略」「已知弱點與改進方向」（見 architecture.md 第 10 節）
 - [ ] 【人工】【文件】RAG 效果比較 `docs/rag-eval.md`：

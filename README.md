@@ -338,7 +338,7 @@ Token 有效期限很短（Keycloak 預設 5 分鐘），過期後重新取得�
 **JaCoCo 覆蓋率：**
 
 - `mvn -q test` 會在各模組產生報告，位置為 `<模組>/target/site/jacoco/index.html`。
-- `mvn -q verify` 會檢查每個模組的行覆蓋率門檻（40%），未達標則建置失敗。只排除 `*Application` 啟動類別。
+- `mvn -q verify` 會檢查每個模組的行覆蓋率門檻（60%），未達標則建置失敗。只排除 `*Application` 啟動類別。
 
 ## 日誌
 
