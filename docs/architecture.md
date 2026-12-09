@@ -1,7 +1,7 @@
 # 架構決策文件 — 智慧 IT 服務工單系統
 
-> 狀態：v1 定稿（里程碑一：架構與骨架）；2026-12-07 補齊里程碑二、三的實作規格：服務間驗證、AI 分類接入建單、RAG、儀表板、事件總表、品質與交付
-> 最後更新：2026-12-07
+> 狀態：v1 定稿（里程碑一：架構與骨架）；2026-12-07 補齊里程碑二、三的實作規格：服務間驗證、AI 分類接入建單、RAG、儀表板、事件總表、品質與交付；2026-12-10 增補 v2 三節：實作心得與踩雷（第 11 節）、資料一致性策略（第 12 節）、已知弱點與改進方向（第 13 節）
+> 最後更新：2026-12-10
 > 定位：作為可交付的作品集專案，架構與邏輯需經得起別人檢視與提問
 
 ## 1. 系統情境
@@ -39,7 +39,7 @@
 - 每個服務都有 multi-stage Dockerfile，並列在 docker-compose 中，`docker compose up` 一鍵啟動（第 10 節）。
 - 新的資料庫與專屬帳號在 `init-db/01-create-databases.sh` 建立。`mysql-data` Volume 已存在時腳本不會重跑，須依 README 手動執行一次。
 - ai-assist-service 本機直接執行時預設聽 8084（`AI_ASSIST_PORT`），容器內由 compose 設為 8080（9.4）。
-- 已知弱點：ticket-service 與 kb-service 共用 `app` 帳號，這個帳號對兩個資料庫都有權限（既有設計）。第 2 節「不直接讀對方資料庫」目前只靠程式遵守。列入架構文件 v2 的「已知弱點與改進方向」。
+- 已知弱點：ticket-service 與 kb-service 共用 `app` 帳號，這個帳號對兩個資料庫都有權限（既有設計）。第 2 節「不直接讀對方資料庫」目前只靠程式遵守。已列入第 13 節「已知弱點與改進方向」的 13.2。
 
 ## 3. 核心業務規則
 
@@ -239,7 +239,7 @@
   - 重要紀錄兩個檔案都寫。超過一般層保留期限後只剩重要紀錄，因此每一筆須單獨看得懂（符合上述錯誤紀錄的內容）。
   - 兩個檔案分開限制大小，超過保留天數或大小上限即刪除最舊的紀錄；超出範圍的紀錄查不到。
   - 以 Spring Boot 內建的 Logback 實作，不新增服務或外部依賴。
-- **查詢方式**：提供一個可在 Windows PowerShell 執行的指令，輸入 request id，即搜尋各服務的一般與重要紀錄（含已輪替的舊檔；目前涵蓋 ticket、kb、notification，新服務上線時加入，見下方「範圍」），列出相關紀錄與完整堆疊，並在 README 說明。
+- **查詢方式**：提供一個可在 Windows PowerShell 執行的指令，輸入 request id，即搜尋各服務的一般與重要紀錄（含已輪替的舊檔；涵蓋 ticket、kb、notification、ai-assist、dashboard 五個服務，新服務上線時加入，見下方「範圍」），列出相關紀錄與完整堆疊，並在 README 說明。
 - **已知限制**：HTTP header 無法解析時（例如 header 過大），框架在產生 request id 前寫出的那行 log 沒有 id。
 - **範圍**：
   - 最先在 ticket-service、kb-service 實作；notification-service 已比照，request id 取自事件。
@@ -464,7 +464,7 @@
     - 模型名稱 `jev-latest`，寫在設定檔。
   - 解析規則：
     - `noul` 須為 0～1 的數值。
-    - `score` 須為 1～5 的數值，以 HALF_UP 換算為兩位小數後送出；ticket-service 以相同規則再檢查一次（docs/log.md #33）。
+    - `score` 須為 1～5 的數值，四捨五入為兩位小數後送出；ticket-service 以相同規則再檢查一次（docs/log.md #33）。
     - 題目缺漏、型別不符、超出範圍：該項為 `null`，並記一筆降級事件（題目與失敗類型）。
   - 降級事件：ai-assist-service 以 WARN 加重要標記寫入重要層（4.2）。內容只有工單 id、事件 id、題目與失敗類型。
   - 消費：
@@ -1036,7 +1036,7 @@ ticket_sla_views                          -- CQRS 讀取模型，每張工單一
 - `docs/rag-eval.md`：
   - 至少 5 組問答，比較有無 RAG（以 `useRag=false` 取得無 RAG 的回答）。
   - 記錄 chunk size、Top-K、相關度門檻的調整與結果；調整後的值回寫本文件 5.1。
-- 架構文件 v2：在本文件新增「實作心得與踩雷」「資料一致性策略」「已知弱點與改進方向」三節。
+- 架構文件 v2：在本文件新增「實作心得與踩雷」「資料一致性策略」「已知弱點與改進方向」三節（2026-12-10 已新增為第 11、12、13 節）。
 - Swagger UI 截圖放在 `docs/images/`。README 附 JaCoCo 覆蓋率摘要。
 - Compose 驗收紀錄：
   - 目標：在新的資料 Volume 上一鍵啟動，記錄各服務 healthy、主流程可走通，寫在 docs/log.md。
@@ -1048,7 +1048,182 @@ ticket_sla_views                          -- CQRS 讀取模型，每張工單一
     - 資料 Volume（MySQL、RabbitMQ、Chroma）會是新的。
     - log Volume 的名稱固定，會沿用既有的。
 
-## 11. 修訂紀錄
+## 11. 實作心得與踩雷（2026-12-10）
+
+> 整理自 docs/log.md 的實作與審查紀錄，只收已發生的事。與第 6 節互補：第 6 節是實作前預判的盲點，本節是實作後真正遇到的狀況。推論或未實測的項目都有標註。
+
+### 11.1 建置與測試環境
+
+- **JDK 版本**：本機預設 JDK 25 與 Lombok 1.18.34 不相容，Mockito 也會出現 `Cannot mock this class`。專案目標是 Java 17，建置與測試須指定 JDK 17 的 `JAVA_HOME`。
+- **`target/` 內的過期錯誤樁**：`ticket-service/target/` 曾有 51 個「Unresolved compilation problems」的 `.class`（ECJ 風格），時間早於原始碼，Maven 增量編譯因此不重編它們。處理方式是只對 39 個原始碼檔 `touch`，讓 Maven 重編；來源未確認，最可能是 IDE 的增量編譯寫入 `target/`。
+- **測試 JVM 崩潰一次**：2026-12-10 一次完整 `mvn -q verify` 在 dashboard-service 的 surefire 崩潰（`EXCEPTION_ACCESS_VIOLATION`，位置在 JDK 內部的 `LambdaForm.compileToBytecode()`，Temurin 17.0.21.1），不是測試或門檻失敗。單獨重跑該模組與完整重跑都通過。
+- **舊報告會混進統計**：`target/surefire-reports` 內先前單獨執行的 `TicketTriageServiceOpenAiIT` 舊報告（3 個 skipped）曾被誤算成本次 `verify` 的結果，紀錄因此更正兩次。統計一律以本次執行產生的報告為準。
+- **專案路徑含非 ASCII 字元會讓 JaCoCo 靜默失效**：專案放在 `里程碑1` 資料夾下，`prepare-agent` 產生的 destfile 路徑在 forked JVM 內亂碼，agent 寫不出 exec 檔，report 與 check 都被略過，`mvn verify` 卻仍 exit 0，門檻等於沒生效。修正是把 exec 檔改寫到 `${user.home}/.jacoco-exec/<模組>.exec` 並設 `append=false`；報告仍在各模組的 `target/site/jacoco/`。副作用見 13.5。
+- **`mvn -q` 會濾掉 JaCoCo 的警告**：門檻失敗時只看得到 `Coverage checks have not been met`，要看 `Rule violated` 原文須不加 `-q` 對該模組重跑。
+- **覆蓋率只證明程式跑過**：關鍵斷言另以手動變異驗證確認，例如 Jev (c) 的 13 項變異（`>=` 改 `>`、500 字改 499 或 501 等）每項都有測試失敗；把 `jacoco:check` 暫改為 0.90 確認會擋下建置，再改回 0.60。
+- **逾時測試在高負載下會誤判**：`ai.jev.ask-timeout` 的測試值由 1 秒改為 3 秒；`ModelFailureLogTest` 有兩次穩定性修正。
+- **測試範圍的邊界**：自動化測試只用 H2 與本機假伺服器，不涵蓋真實 MySQL、RabbitMQ、Chroma、Keycloak、OpenAI 與 Jev（第 10 節）。這些行為只能靠【人工】的 Compose 驗收與實測。
+
+### 11.2 容器與基礎設施
+
+- **RabbitMQ healthcheck 會弄壞節點**：healthcheck 以 root 執行 CLI，若搶在節點之前建立 `.erlang.cookie`，節點會崩潰（已實測重現）。改為等節點自己建好 cookie 才呼叫 CLI。
+- **映像檔沒有 curl**：RabbitMQ、Chroma、Keycloak 的映像檔都沒有 curl，Chroma 與 Keycloak 的 healthcheck 改用 bash 的 `/dev/tcp`。
+- **Keycloak 第一次啟動很慢**：首次連真實 MySQL 建表實測 297 秒才 ready，原本 180 秒的 `start_period` 會在約 280 秒時被誤判為 unhealthy，改為 600 秒。
+- **既有 Volume 不會套用新設定**：`mysql-data` 已存在時 `init-db/` 不重跑，新資料庫與帳號須手動建立；Keycloak realm 只在不存在時匯入，新的 client 與角色須手動新增（6.5）。這是每次新增服務都要處理的部署成本，README 第 9 章集中說明。
+- **compose 沒有 restart 政策**：`docker compose restart` 不會等 mysql healthy，ticket-service、kb-service、keycloak 可能比 mysql 先啟動；輸掉時序的容器會停在 Exited。這個問題從骨架階段就存在，尚未定案處理方式（見 13.3）。
+
+### 11.3 身分驗證與 Keycloak
+
+- **realm 設定檔的 mapper 類型寫錯**：初稿的角色 mapper 類型 `hardcoded-realm-role-idp-mapper` 不存在，第三方登入時發生 NullPointerException，正確類型為 `oidc-hardcoded-role-idp-mapper`。是以一次性 Keycloak 容器實際登入才發現，只看匯入成功發現不了。
+- **審查發現的三個安全缺口**：ID Token 能通過 API 驗證，改為只接受 `typ=Bearer`；realm 內建的 `admin-cli` 能以帳號密碼換 Token，已關閉（這兩項在修改前都實測確認過）；Keycloak 8080 埠原本對所有網卡開放，改為只綁 `127.0.0.1`。
+- **JWK 取不到時是 500**：Keycloak 停止時，帶 Token 的請求回 500 與 Spring 預設格式，並寫一筆 `ERROR`。不是 Token 的問題，9.3 也沒有對應的錯誤碼（見 13.4）。
+
+### 11.4 狀態機與 SLA
+
+- **併發轉移在 MySQL 上可能是 deadlock，不是樂觀鎖例外**：以本機 MySQL 8.0.46 手動實測，兩個交易都先插入有外鍵的子表、再更新父表時，一方會得到 deadlock（1213）。因此對映 `OptimisticLockingFailureException` 與 `PessimisticLockingFailureException`（含鎖逾時與 deadlock）都回 409 `CONCURRENT_MODIFICATION`，不自動重試。測試分兩部分：H2 上固定交錯順序，比對工單、轉移歷程、停表歷程確認失敗方整筆回滾；另以合成的 `SQLException` 驗證 MySQL 錯誤碼的對映。沒有透過應用程式對真實 MySQL 做端到端併發測試。
+- **Pending 直接到 Resolved 的停表漏算**：審查發現，最後一段停表的 `exited_at` 還是 NULL，不會被扣除，`resolution_breached` 可能誤判為逾期並寫入資料庫。改為在同一個交易內先結束停表段，再重算 `paused_minutes`。
+- **停表資料不一致時拒絕轉移**：離開 Pending 的工單沒有未結束的停表紀錄，或非 Pending 的工單在進入 Pending、Resolved 時卻殘留未結束的紀錄，就拒絕轉移並回滾，不補建資料、不新增錯誤碼（8.1）。其他轉移（Open → Assigned、重開、Resolved → Closed）不檢查殘留紀錄。
+- **行事曆設定矛盾時啟動失敗**：同一天同時是休假日與補班日，或補班日不是週末，ticket-service 啟動失敗。選擇快速失敗，避免悄悄算錯。3.3 沒寫這種情況，這是實作時的決定。
+- **事件的版本號要取提交後的值**：交易內的 `@Version` 要到 flush 才遞增，交易內組事件會拿到舊值（6.5）。
+- **H2 與 MySQL 的排序語法不同**：`NULLS LAST` 只有 H2 支援，改用 `CASE WHEN 欄位 IS NULL ...` 的可攜寫法（6.5）。
+- **`datetime` 精度**：`ddl-auto: update` 在 MySQL 產生 `datetime(6)`，8.x 的 ER 寫 `DATETIME`；Boolean 欄位在 MySQL 建成 `bit(1)`。Entity 的時間欄位與臨時停班登記的時間都先截到微秒（資料庫保存精度）再判斷先後。2026-11-30 記錄 SLA 寫入時只在 H2 測過，MySQL 的精度是推論；2026-12-01 曾在臨時的真實 MySQL 環境跑過成功的狀態轉移，但沒有逐欄核對 SLA 欄位。
+
+### 11.5 HTTP 層與日誌
+
+- **框架預設行為會繞過業務規則**：非 `ADMIN` 送 multipart 請求會得到 500 或 413，不是先回 403，ticket-service 已關閉 multipart（`spring.servlet.multipart.enabled: false`）；`Accept` 不接受 JSON 時，`/error` 的二次例外曾蓋掉原始例外，造成業務錯誤回 500，且 log 記錯原因，已修正。日後新增上傳端點須重新處理檢查順序。
+- **日誌需求是逐步長出來的**：一開始只記錯誤碼與 HTTP 狀態，達不到「只憑 request id 就能查到並看懂」的目標，也沒涵蓋框架處理的錯誤與容器重建後的查詢。最後的規格是每個 400 以上的回應記方法、路徑、狀態、錯誤碼、原因，再加上分層保存與查詢腳本（4.2）。
+- **框架與 Hibernate 自己的 log 可能夾帶輸入值**：例如欄位過長的錯誤會印出該值。處理方式是關閉 `SqlExceptionHelper`，代價是資料庫造成的錯誤看不出是哪個欄位或約束。
+- **錯誤 log 的設計取捨**：`JevAssessmentService` 把任何 `RuntimeException` 吞成 `CALL_ERROR`，log 不留例外類型，因為 4.2、5.2 限定降級事件只含 id、題目與失敗類型；代價是程式錯誤可能被誤判為呼叫錯誤，目前保留（13.5）。
+
+### 11.6 AI 與 RAG
+
+- **Spring AI 1.0.0 的 Chroma 向量庫與 Chroma 1.5.9 不相容**：upsert 與依條件刪除的路徑以 collection 名稱代替 UUID，Chroma 回 400；建立 collection 只給名稱時距離是 L2，不是 cosine。升到 Spring AI 1.0.3 也沒有解決，因此自寫 `VectorStore` 呼叫 Chroma v2 REST（5.1「實作定案」）。這項是在暫時容器上實測才確定的。
+- **Spring AI 啟動時就會連 Chroma**：總管（AI 派工的主 session）曾把 kb-service 寫成「compose 中等 Chroma healthy」，與「啟動不依賴 Chroma」的定案不符，審查指出後更正為向量庫延後到第一次使用時才初始化（5.1）。
+- **金鑰預設為空字串會讓服務起不來（依 Spring AI 的要求推定，未實測空字串是否真的啟動失敗）**：Spring AI 要求 api-key 非空，測試能跑只是因為設了假金鑰。因此改用不具意義的佔位預設值，呼叫時才失敗（第 10 節）；測試只驗證了改用佔位值後可以啟動。
+- **`@Description` 不能用在 record 欄位**：`TicketTriage` 的欄位說明改用 Jackson 的 `@JsonClassDescription`、`@JsonPropertyDescription`（5.1）。
+- **對外回應的解析要逐欄位檢查**：審查發現 kb-service 回 2xx 但 `results` 含 null 或缺欄位時，ai-assist-service 原本會 NPE 並對外回 500，也會把缺欄位當成 0 接受。現在任何不符都回 503。
+- **Jev 的實際格式尚未實測**：Jev (b)(c) 先依概念格式實作，請求與回應的組裝與解析集中在 `JevConverter`，實測後只改該類別與 5.2（第 7 節）。
+
+### 11.7 流程與協作
+
+- **規格先於實作**：每個任務依 architecture.md → 實作 → 測試 → 獨立審查 → 收尾紀錄的順序進行，審查多次抓到實作者自己看不到的問題（11.3、11.4、11.6）。
+- **審查不是萬能**：多項審查後的小修正沒有再做第二次獨立審查（log 內逐項註明），這些修正的風險由後續測試與人工驗收承擔。
+- **文件落後於實作**：2026-12-07 盤點時發現轉派 API、錯誤碼、chat 端點、連接埠 8084、OpenAI 模型、`notification_db` 都已實作卻沒寫回本文件，因此補齊了第 2.1、9.x 節。
+
+## 12. 資料一致性策略（2026-12-10）
+
+本系統不使用分散式交易，也不跨服務讀取資料庫。一致性靠下面六條原則加上各資料流自己的補正機制；多數流程接受最終一致。
+
+### 12.1 原則
+
+1. **單一寫入者**：每張表只由所屬服務寫入，其他服務只透過 API 或事件取得資料（第 2 節）。
+2. **提交後才發布**：ticket-service 的所有事件都在資料庫交易提交後發布。事件不會描述未提交的資料；代價是發布失敗時事件遺失（第 4 節、9.6）。
+3. **消費端冪等或可覆寫**：notification-service 以 `eventId` 唯一鍵去重；dashboard-service 以工單版本丟棄舊事件與重複事件；Jev 結果直接覆寫；向量 id 由來源決定（`{sourceType}-{sourceId}-{chunkIndex}`），寫入前先刪舊的。
+4. **失敗有出口**：消費失敗重試 3 次（1s、2s、4s）後進死信佇列；無法解析的毒訊息不重試，直接進死信佇列。死信佇列不自動重放，由人工處理（9.6、README 6.2）。
+5. **外部呼叫不在交易內**：AI 分類、embedding、Chroma 與 Jev 都不占住資料庫連線與鎖（6.5）。
+6. **衝突以拒絕處理，不靜默合併**：併發轉移由樂觀鎖或資料庫鎖衝突擋下，整筆回滾並回 409；停表資料不一致時拒絕轉移，不補建資料（11.4）。
+
+### 12.2 各資料流的一致性
+
+| 資料流 | 模型 | 機制 | 出錯時 | 補正方式 |
+|---|---|---|---|---|
+| 建單：存單、SLA、規則式分派 | 強一致（單一交易） | 同一個交易內完成，只查本地資料（3.4） | 整筆回滾，建單失敗 | 用戶端重試 |
+| 建單前的 AI 分類 | 不影響一致性 | 交易外同步呼叫，失敗退回請求的值（5.1） | 工單用請求的 `priority`、`category`，`suggested_team` 為 NULL | 無；不補分類 |
+| 狀態轉移與歷程、停表歷程 | 強一致（單一交易） | 轉移、歷程、`paused_minutes` 在同一交易；`@Version` 樂觀鎖（3.2、3.3） | 併發衝突、鎖逾時、deadlock 整筆回滾並回 409 | 用戶端重讀工單後再試 |
+| 自動結案與使用者重開 | 強一致 | 逐張獨立交易，由樂觀鎖決定先後，兩者不會都成功（3.2） | 單張失敗只記 ERROR，繼續下一張 | 下次排程再試 |
+| 狀態轉移 → 通知 | 最終一致 | 提交後發布；consumer 以 `eventId` 冪等（8.3） | 漏事件即漏通知；消費失敗進死信佇列 | 不補送；死信由人工處理 |
+| 狀態轉移與轉派 → dashboard 讀取模型 | 最終一致 | 事件帶提交後的快照與版本，版本不新於已存值的事件丟棄（8.4） | 漏事件時讀取模型暫時落後 | 同一張工單的下一則事件以快照補正 |
+| 建單 → Jev 標記與分數 | 最終一致 | `ticket.created` → ai-assist-service → `ticket.jev.result` → 單一 UPDATE 寫入，不遞增 `version`、不更新 `updated_at`（5.2） | 漏事件或 Jev 失敗時欄位為 NULL，表示未判斷，不等於「否」 | 不補判斷；重複結果直接覆寫 |
+| 文章異動 → 向量索引 | 最終一致 | 文章交易提交後在同一請求內更新索引（5.1） | 文章 API 照常成功，記 ERROR 於重要層；刪除失敗的殘留向量在搜尋時濾掉 | `POST /api/kb/reindex`，啟動時向量庫沒有文章向量也會自動補索引 |
+| 結案工單 → 向量索引 | 最終一致 | `ticket.closed` 由 kb-service 消費，先刪舊向量再寫新的（冪等）（5.1） | 漏事件的工單不會進相似工單檢索 | 沒有補收機制（8.5） |
+| 轉派 | 強一致 | 寫入一筆 from 與 to 相同的歷程，不重算 SLA，提交後發布 `ticket.reassigned`（9.1） | 同「狀態轉移」 | 同上 |
+| 服務間的身分 | 不涉及資料一致性 | 系統呼叫用 Client Credentials，代使用者的呼叫轉傳 Token（4.1） | 取不到 Token 或 401、403 記 ERROR，分類退回請求的值 | 修正設定 |
+
+### 12.3 順序、重複與併發
+
+- **同一張工單的事件版本嚴格遞增**，版本取提交後的值（6.5）。此保證目前只由程式路徑維持：沒有任何路徑會在同一個交易內對同一張工單轉移兩次，程式並未強制；一旦出現這種路徑，兩則事件會帶同一個版本（見 13.1）。Jev 寫入不遞增版本，也不發事件，所以不會與使用者的狀態轉移互搶樂觀鎖。
+- **Jev 寫入與狀態轉移同時發生**：MySQL 上理論上可能 deadlock，Jev 端依訊息消費的重試策略處理，使用者端回 409。這是推論，沒有在真實 MySQL 上驗證。
+- **dashboard-service 的消費者併發為 1**：同一張工單的事件不會並行處理，才符合版本丟棄的語意。要提高併發，須先把寫入改成條件式 UPDATE 或樂觀鎖（程式內已加註解）。
+- **事件亂序到達**：dashboard-service 以版本判斷；notification-service 的通知每則獨立，不依賴順序（checklist：「事件亂序到達的情況已考慮」）。
+
+### 12.4 資料不一致時會發生什麼
+
+- **事件漏掉**：漏通知；dashboard 暫時落後，下一則事件補正，若之後沒有事件就停在舊狀態；該工單沒有 Jev 標記與分數（清單排序排最後）；已結案工單不進相似工單檢索。以上都不另做補送（9.6）。
+- **消費一直失敗**：重試 3 次後訊息連同失敗原因 header 進死信佇列，不會憑空消失，也不會自動重放。
+- **索引失敗**：文章 API 照常成功，但搜尋找不到新文章，直到補索引。
+- **兩邊同時改同一張工單**：一方成功，另一方收到 409，不會有兩筆衝突的歷程。
+- **日曆事後補登**：臨時停班晚於工單解決才補登時，已定案的逾期結果不回溯修正（3.3）。
+- **Chroma 或 OpenAI 掛掉**：建單與狀態轉移不受影響；問答與搜尋回 503，文章異動的索引更新失敗並記 ERROR。
+
+## 13. 已知弱點與改進方向（2026-12-10）
+
+以下都是目前刻意保留或尚未處理的項目。「改進方向」只是建議，不是承諾，也不代表在 m3 範圍內；任何改進都須先符合第 10 節的依賴限制；涉及資料表、事件或服務拓撲的改動（例如 outbox）須先更新規格並經使用者決定。
+
+### 13.1 資料與一致性
+
+| 項目 | 現況與影響 | 改進方向 |
+|---|---|---|
+| 事件可能遺失 | 提交後直接發布，沒有 outbox，也沒有 publisher confirm 與 mandatory；broker 收到後遺失或發布失敗都不會補送 | transactional outbox 加 publisher confirm |
+| 佇列由消費端宣告 | 消費端上線前發布的事件會被 RabbitMQ 丟棄（`ticket.created` 在 Jev (b) 之前、`ticket.closed` 在 RAG (d) 之前都是如此），且不會有 ERROR | 由部署腳本預先建立佇列；若要改由發布端宣告，須先更新 5.2、9.6 的定案（目前發布端只宣告 exchange） |
+| dashboard 讀取模型的覆蓋範圍 | dashboard-service 上線前已存在、之後不再變動的工單不會出現；事件發布失敗且之後沒有新事件的工單停在舊狀態 | 定期對帳，或提供重建讀取模型的機制 |
+| 結案工單向量沒有補收機制 | `TICKET` 向量只能由事件寫入；RAG (d) 上線前已結案的工單不補收 | 提供由 ticket-service 重送 `ticket.closed` 的補收流程 |
+| 補索引的視窗與競態 | 補索引先刪除全部 `ARTICLE` 向量再重建，期間搜尋可能查無；補索引進行中的文章即時異動可能被舊快照覆蓋；搜尋先查向量、之後才濾掉已刪文章，回傳筆數可能少於 `topK` | 逐篇 upsert，或建立新 collection 後切換 |
+| 文章沒有版本欄位 | `Article` 沒有 `@Version`：併發更新後寫者覆蓋；更新途中被刪除可能回 500；9.3 沒有文章的併發錯誤碼 | 加 `@Version` 並定義錯誤碼 |
+| 消費端併發限制 | dashboard-service 的 `@RabbitListener` 併發為 1（未另行設定，使用預設值），提高前須改寫入方式（12.3） | 條件式 UPDATE 或樂觀鎖 |
+| 事件版本遞增只靠程式路徑 | 6.5 要求同一張工單的事件版本嚴格遞增。目前沒有任何路徑會在同一個交易內對同一張工單轉移兩次，所以成立，但程式沒有強制；日後新增這類路徑，兩次提交後發布會讀到同一份最終快照與版本，違反嚴格遞增 | 在交易內登記已轉移的工單並加守衛 |
+| 隔離層級未固定 | 409 的行為依賴 MySQL 預設的 REPEATABLE READ，專案沒有明確指定；若改為 READ COMMITTED，部分併發情況會改丟停表不一致的 `IllegalStateException`（回 500，交易仍回滾，資料不會壞）。目前只寫在 Javadoc | 明確指定隔離層級，或換資料庫環境前重新檢視 |
+| 自動結案失敗沒有退避 | 持續失敗的工單（例如資料不一致）每個間隔記一次 ERROR；第一次排程在啟動後一個間隔才執行 | 失敗退避，或標記後跳過 |
+| 臨時停班沒有長度上限 | 程式只檢查 `endsAt` 晚於 `startsAt`；年份誤打成遠期會讓工作時間長期歸零，到期時間計算可能逐日迴圈很久（推論，未實測） | 規定單筆停班的最長天數 |
+| 行事曆資料要人工維護 | 設定檔的休假日與補班日清單目前刻意留空，須依人事行政總處公告填入並重啟生效（第 7 節）；漏登或事後才補登的時段不回溯修正已定案的結果 | 以年度檔案管理並加檢查，或改由後台維護 |
+| Schema 沒有版本管理 | 四個有資料庫的服務都用 `ddl-auto: update`，沒有 migration 工具（也不在第 10 節允許的依賴內）；實際欄位型別與 ER 文件有出入（`datetime(6)`、`bit(1)`） | 以版本化的 migration 取代自動更新 |
+
+### 13.2 服務邊界與程式結構
+
+| 項目 | 現況與影響 | 改進方向 |
+|---|---|---|
+| 共用資料庫帳號 | ticket-service 與 kb-service 共用 `app` 帳號，對兩個資料庫都有權限；「不直接讀對方資料庫」目前只靠程式遵守（2.1） | 比照 notification、dashboard，各服務專屬帳號 |
+| 日誌程式碼重複 | 五個服務各有一份相近的 `logging` 類別（request id、錯誤 log、分層保存），沒有共用模組，修改須同步 | 抽成共用模組（須符合第 10 節的依賴限制） |
+| request id 不合法時的處理不一致 | notification-service 視為毒訊息，dashboard-service 改用 header 或產生新的 id。4.2 對 header 的規定支持 dashboard 的做法，因此保留 | 統一為 dashboard 的做法 |
+| 白名單靠人工同步 | ai-assist-service 的 `ai.triage.categories`、`ai.triage.teams` 須與 ticket-service 的 `ticket.assignment` 一致，目前靠人工（5.1） | 由單一來源產生，或啟動時檢查 |
+| 種子資料與設定不一致 | `data.sql` 的工單 3、4 使用 `hardware` 組別，但 `ticket.assignment.teams` 只有 general、network、software（種子資料，不影響建單） | 種子資料改用已設定的組別 |
+
+### 13.3 部署與安全
+
+| 項目 | 現況與影響 | 改進方向 |
+|---|---|---|
+| 連接埠對所有網卡開放 | compose 中 3306、5672、15672、8000 與五個服務的 8081～8085 都綁在主機所有網卡；Chroma 沒有驗證，業務服務雖有 JWT，但 health 與 Swagger UI、`/v3/api-docs` 不需 Token。只有 Keycloak 的 8080 綁 `127.0.0.1` | 綁 `127.0.0.1`，或不對主機發布 |
+| Keycloak 是開發模式 | `start-dev`，走 HTTP，只適合本機 | 正式環境用 `start`、HTTPS 與正式 hostname |
+| 沒有 restart 政策 | `docker compose restart` 不等 mysql healthy，輸掉時序的容器停在 Exited（11.2） | `restart: on-failure`，或 README 建議先 `stop` 再 `up -d` |
+| 第三方登入無名單 | 能連到登入頁的人，用任何 GitHub 帳號都能自助取得 `EMPLOYEE`（Google 在「測試中」狀態只限測試使用者） | 以 Keycloak 設定限制可登入的來源 |
+| 服務帳號 Token 可呼叫業務 API | 4.1 已知限制：沒有業務角色的 Token 視同 `EMPLOYEE`，服務帳號沒有開過單所以查不到工單，但端點本身沒擋 | 業務 API 明確拒絕服務帳號 |
+| 容器以 root 執行 | 五個服務的 Dockerfile 都沒有 `USER` 指令，執行階段以 root 身分運行；log 記載此項暫不處理 | 在 Dockerfile 建立並切換非 root 使用者 |
+| Token 的 audience 與暴力破解防護 | 服務不檢查 `aud`／`azp`，同一 realm 任何 client 的 access token 都接受；realm 未開啟暴力破解防護（8080 已限本機） | 加 audience 檢查；開啟 Keycloak 的暴力破解偵測 |
+| MySQL 映像版本 | docs/log.md 記載 reviewer 提醒 `mysql:8.0` 已於 2026-04 停止支援，Keycloak 26.8 官方仍列為支援版本；是否升級到 8.4 尚未決定（此說法未另行查證） | 評估升級到 8.4 |
+| 密碼字元限制 | `.env` 的密碼只能用英數字，含單引號或反斜線會破壞資料庫初始化 SQL | 初始化腳本改用安全的跳脫 |
+
+### 13.4 錯誤處理與日誌
+
+| 項目 | 現況與影響 | 改進方向 |
+|---|---|---|
+| 框架預設格式的錯誤 | 404、405、415、JWK 取不到的 500，以及 Boot 預設的 400 路徑（缺少參數、缺 header）回 Spring 預設格式，9.3 未定義；與 checklist 的「格式全站一致」有缺口 | 補齊處理器與錯誤碼 |
+| log 可能夾帶輸入值 | `SqlExceptionHelper` 已關閉，代價是看不出資料庫錯誤的欄位；Hikari `ProxyConnection` 在鎖逾時會寫出例外訊息與參數化 SQL（H2 上實測，未見欄位值），尚未處理 | 針對這兩個 logger 加遮罩或過濾 |
+| 回應 body 的欄位名稱未遮罩 | `fieldErrors` 的 key 取自請求的 Map key，log 端已遮罩；目前沒有接收 Map 型 body 的端點，此路徑不可達 | 新增這類端點時改用遮罩 |
+| 不相容的 `Accept` 仍寫入資料 | 管理者以不相容的 `Accept`（如 `text/plain`）登記臨時停班時回 406，但資料已寫入（框架既有行為，登記端點實測；取消與轉移依同樣機制推斷也有，未實測）。直接加 `produces` 會讓非管理者先拿到 406，與「先回 403」衝突 | 在回應序列化之前先協商內容類型，並保持先回 403 |
+| RabbitMQ 異常時的 log 量 | ticket-service 在帳密被拒時每分鐘約一筆附堆疊的 ERROR（估計每天 4～7 MB，約一個月填滿 200 MB 的重要層；notification-service 可能每 5 秒一筆，ai-assist-service 未量測，兩者都是推論、未驗證）；health 指標已關閉，`/actuator/health` 看不出來；broker 停機時每分鐘最多一行 redeclare ERROR | 以 health 或告警提早發現 |
+
+### 13.5 AI 與驗證
+
+| 項目 | 現況與影響 | 改進方向 |
+|---|---|---|
+| Jev 格式與準確率未實測 | 請求與回應依概念格式實作。問答的 `state` 帶巢狀陣列（欄位名稱自擬）；若真實 Jev 不接受，問答會一律走降級路徑退回相關度門檻，功能照常但不報錯，只有重要層的降級 WARN 看得出 | 【人工】實測後只改 `JevConverter`、`JevQuestion` 與 5.2～5.4 |
+| 降級原因不夠細 | `JevAssessmentService` 把任何 `RuntimeException` 吞成 `CALL_ERROR`，程式錯誤可能被誤判為呼叫錯誤（11.5） | 在不違反日誌規定的前提下，記錄例外類別名稱 |
+| OpenAI 真實呼叫未實測 | 分類、embedding、問答都只用假伺服器驗證；chunk size、Top-K、門檻 0.4 都是預設值，尚未依實測調整 | 【人工】實測與 `docs/rag-eval.md` |
+| 資料外送 | 工單 title、description 會送到 OpenAI 與 TypeSafe AI；使用者問題與檢索內容也會送出（5.2、5.4） | 外送前遮蔽個資，或改用自架模型 |
+| JaCoCo exec 檔不隨 `mvn clean` 清除 | exec 檔固定寫在 `${user.home}/.jacoco-exec/`（11.1）。若某模組某次建置沒有執行測試（例如 `-DskipTests`），report 與 check 可能讀到舊 exec 而假通過；`user.home` 含非 ASCII 字元時同樣失效。目前的覆蓋率數字都來自完整執行的 `mvn -q verify` | 建置前清除 exec 目錄，或改用純 ASCII 的專案外目錄 |
+| 測試只在 H2 與假伺服器 | MySQL 特有的行為尚未完整驗證：自動結案的候選查詢、停表寫入、deadlock 與鎖逾時在 Java 端的呈現（11.4） | 【人工】Compose 驗收時在真實 MySQL 上觀察 |
+| 測試 JVM 偶發崩潰 | 見 11.1；若再出現，考慮升級 JDK 修補版或調整 surefire 的 `argLine` | 視再次發生的情況處理 |
+
+## 14. 修訂紀錄
 
 | 日期 | 內容 |
 |---|---|
@@ -1082,3 +1257,4 @@ ticket_sla_views                          -- CQRS 讀取模型，每張工單一
 | 2026-12-08 | RAG (b) 實作定案：Spring AI 原生 Chroma 向量庫不相容，改自寫 `VectorStore` 呼叫 Chroma v2 REST；補索引的向量庫失敗回 200 並記 ERROR；topK 接受少於 topK；補索引與即時異動的競態列為已知限制；kb-service 的 embedding 讀取逾時 20 秒；切段最小長度改為 1（5.1、第 7 節） |
 | 2026-12-09 | RAG (d) 實作細節定案（5.1「相似歷史工單」、9.6）：TICKET 段落格式為 description 接「解法：」加 resolution（resolution 為 null 時省略）；兩者皆 null 時只刪舊向量、不寫入；`ticket.closed` 消費端對 title、eventId、ticketId 的欄位異常嚴格判為毒訊息（9.6） |
 | 2026-12-09 | Jev (b) 定案：分數原樣送出 1～5 刻度，不做換算（5.2、5.3）；compose 的 ai-assist-service 傳入選填的 `JEV_API_KEY`（10 節） |
+| 2026-12-10 | 架構文件 v2（使用者於 /dispatch 的選擇題授權）：<br>• 新增第 11 節「實作心得與踩雷」、第 12 節「資料一致性策略」、第 13 節「已知弱點與改進方向」；修訂紀錄由第 11 節改為第 14 節。<br>• 內容取材自既有規格與 docs/log.md 的實作與審查紀錄，只寫已發生或已定案的事，沒有新增規格、服務、資料表或依賴；推論與未實測的項目已標註。<br>• 連帶修正兩處不一致：4.2「查詢方式」的 find-log 涵蓋範圍改為五個服務；5.2「實作方式」的 `score` 敘述由「以 HALF_UP 換算為兩位小數」改為「四捨五入為兩位小數」，避免與「不做換算」字面衝突，意思不變。<br>• 2.1 的已知弱點指向 13.2；文件開頭的狀態與最後更新日期同步更新。 |

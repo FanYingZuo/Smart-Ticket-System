@@ -4,6 +4,47 @@
 
 ---
 
+## 2026-12-10（四）討論記錄 #52
+
+**本次完成（/dispatch）：【文件】架構文件 v2**
+- 目前階段（里程碑三）可自動化的項目在 #51 已全部完成，剩下的是【文件】與【人工】。依 /dispatch，最前面未勾選且非【人工】的是「架構文件 v2」，需修改 `docs/`，因此先以一次 AskUserQuestion 取得授權，三題都選推薦選項：
+  1. 授權把三節寫入 `docs/architecture.md`（含修訂紀錄）。
+  2. 位置：新增第 11～13 節，修訂紀錄移到第 14 節（沿用 2026-12-07 把修訂紀錄往後移一節的做法）。
+  3. 連帶修正（複選）：4.2 find-log 涵蓋範圍（#51 的未決事項）與 5.2 HALF_UP 字面衝突（#48 的建議）都修。
+- 由總管撰寫，implementer 未參與。只修改 `docs/architecture.md`（約 +190／-7 行，LF）；程式碼、README、`.env*` 都沒動。變更範圍：
+  - 文件開頭的狀態與最後更新日期。
+  - 2.1 一句：已知弱點指向第 13 節的 13.2。
+  - 4.2「查詢方式」：find-log 涵蓋 ticket、kb、notification、ai-assist、dashboard 五個服務（原寫「目前涵蓋 ticket、kb、notification」）。
+  - 5.2「實作方式」：`score` 由「以 HALF_UP 換算為兩位小數」改為「四捨五入為兩位小數」（程式為 `RoundingMode.HALF_UP`，意思不變）。
+  - 第 10 節「架構文件 v2」一句加註已新增為第 11、12、13 節。
+  - 新增第 11 節「實作心得與踩雷」（7 小節）、第 12 節「資料一致性策略」（原則、11 列資料流表、順序與併發、資料不一致時會發生什麼）、第 13 節「已知弱點與改進方向」（5 張表）。
+  - 原第 11 節「修訂紀錄」改為第 14 節，新增 2026-12-10 一列。
+- 撰寫方式：素材取自 architecture.md 第 6、8、9 節與 docs/log.md 的實作與審查紀錄，只寫已發生或已定案的事，沒有新增規格、服務、資料表或依賴；推論或未實測處都已標註。寫入前先以程式與設定檔核對「現況」類的敘述：四個有資料庫的服務都是 `ddl-auto: update` 且沒有 Flyway／Liquibase、`Article` 沒有 `@Version`、臨時停班只檢查 `endsAt` 晚於 `startsAt`、compose 沒有 `restart:` 政策、連接埠綁定、五個服務各有 `logging` 套件、`data.sql` 工單 3、4 用 `hardware` 組別而設定只有 general／network／software、五個 Dockerfile 都沒有 `USER`。
+- 本次新發現並寫入第 11 節：專案路徑含非 ASCII 字元（`里程碑1`）時，JaCoCo 的 destfile 在 forked JVM 內亂碼，agent 寫不出 exec，report 與 check 被略過，`mvn verify` 仍 exit 0，門檻等於沒生效（log 中已修正為改寫到 `${user.home}/.jacoco-exec/`，這是第一次整理進架構文件）。
+- tester：完整 `mvn -q verify`，**EXIT=0**，約 364 秒（程式碼自上次通過後沒有變動，只改文件）。ticket 1109、kb 262、notification 64、ai-assist 363、dashboard 160，共 1958 個，皆 0 failures、0 errors、0 skipped；各模組 JaCoCo 行覆蓋率與 #51 完全相同（97.38%、93.75%、84.14%、93.96%、95.20%）；無 "Rule violated"、"[ERROR]"、"VM crash"，沒有新的 `hs_err` 檔。
+- reviewer：無阻擋項目，建議可以 commit。審查範圍：diff 只在授權清單內，沒有改動既有規格的意思；逐項對照 log 與程式碼，第 11～13 節沒有誇大或編造；交叉引用與表格欄位數正確；無密鑰。reviewer 提出的精確度問題已全部修正：
+  - 11.6 的「空字串金鑰會讓服務起不來」補註為依 Spring AI 的要求推定、未實測。
+  - 13.4 的 RabbitMQ log 量估計補註僅針對 ticket-service，其他兩個服務為推論。
+  - 12.3 的「事件版本嚴格遞增」補註目前只由程式路徑維持，並在 13.1 新增一列。
+  - 11.4 的「停表資料不一致時拒絕轉移」限定為離開 Pending，或進入 Pending、Resolved 時殘留未結束紀錄；其他轉移不檢查。
+  - 11.4 的「只在 H2 測過」補註 2026-12-01 曾在臨時 MySQL 跑過成功轉移但未逐欄核對 SLA 欄位。
+  - 2.1 的指向改為「第 13 節的 13.2」；11.5 的 multipart 補上 ticket-service；11.1 的 JDK 只寫 17；13.3 補上 8081～8085 也綁所有網卡。
+  - 與 5.2 的張力：13.1「佇列由消費端宣告」的改進方向改為「由部署腳本預先建立；若要改由發布端宣告須先更新 5.2、9.6 的定案」；第 13 節開頭補「涉及資料表、事件或服務拓撲的改動（例如 outbox）須先更新規格並經使用者決定」。
+  - 依 reviewer 補入第 13 節的遺漏弱點（皆已對照 log 或程式）：事件版本遞增只靠程式路徑、隔離層級未固定（依賴 REPEATABLE READ）、容器以 root 執行、不檢查 `aud`／`azp` 與無暴力破解防護、`mysql:8.0` 版本、不相容 `Accept` 仍寫入資料、JaCoCo exec 檔不隨 `mvn clean` 清除。
+  - 保留不補：ticket-service `LogFileTest` 曾因非同步 log 等待失敗過一次（已列於 11.1 的測試穩定性）。
+  - 修正後沒有再做一次獨立審查，改以總管檢查表格欄位數（第 11～14 節 0 個不一致）與 `git diff` 範圍代替。
+
+**未決事項：**
+- 第 13 節的「改進方向」只是建議，不是承諾；其中 outbox、改由發布端宣告佇列等需要先更新規格並由使用者決定。
+- 「`mysql:8.0` 已於 2026-04 停止支援」是 log 中 reviewer 的說法，本次未另行查證。
+- 「真實 MySQL 上的 SLA 欄位是否正確」仍未逐欄核對（2026-12-01 的臨時環境只跑過轉移）；【人工】Compose 驗收時請順便檢查。
+- 進入 m3 前，里程碑三剩下的都是【人工】或需要人工資料的項目：RAG 效果比較（`docs/rag-eval.md`，需 `OPENAI_API_KEY` 與使用者的 Token）、Compose 驗收、Swagger UI 截圖、Jev 真實呼叫實測、Demo 演練、推送並打 tag `m3`。總管沒有可自動化的下一項。
+- **m2 期限是今天 2026-12-10 23:59**：m2 的【人工】項目（`.env` 與既有 Keycloak／MySQL 手動步驟、OpenAI 實測、Demo 演練、推送並打 tag `m2`）仍未勾選。
+- `dashboard-service/hs_err_pid15428.log` 仍在（#51 提過，被 `.gitignore` 的 `*.log` 忽略）；刪除須先取得使用者同意。
+- `.env.example` 仍為使用者自己的修改，未納入本次 commit（請手動加 `JEV_API_KEY=` 假值行）。
+
+---
+
 ## 2026-12-10（四）討論記錄 #51
 
 **本次完成（/dispatch）：README 定稿**
