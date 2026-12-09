@@ -192,7 +192,7 @@
   - 確認請求與回應格式、逾時、準確率。
   - 結果回寫 architecture.md 5.2、5.3 與第 7 節。
 - [ ] 【人工】15 分鐘 Demo 與口頭介紹演練
-- [ ] 【人工】12/20 23:59 前推送並打 tag `m3`：`git push origin main`、`git tag m3`、`git push origin m3`
+- [x] 【人工】12/20 23:59 前推送並打 tag `m3`：`git push origin main`、`git tag m3`、`git push origin m3`
 
 ## 風險提醒
 
